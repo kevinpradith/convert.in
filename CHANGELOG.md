@@ -9,6 +9,18 @@ still change between minor versions.
 
 ## [Unreleased]
 
+### Security
+
+- **Vite 8.4.1.** 8.2.2 let the dev server serve files outside `server.fs.allow`
+  and carried `launch-editor` command-injection advisories. Only the development
+  server was affected; nothing in `dist/` changes behaviour.
+- **Test tooling.** pypdf moves to 6.21.4, clearing a run of parser
+  denial-of-service advisories in the library the encryption audit and the
+  browser suite use to read output back, and Playwright to 1.63.0.
+- The refreshed lockfile clears the transitive `source-map-js` advisory, and
+  every bundled runtime dependency is on its latest minor, with
+  `THIRD-PARTY-NOTICES.txt` regenerated to match.
+
 ## [0.4.0] - 2026-09-02
 
 The command line is on npm, the repository says why it exists, and the
