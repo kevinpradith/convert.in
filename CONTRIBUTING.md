@@ -27,11 +27,23 @@ told what to run instead of having its diff rewritten underneath it.
 `src/help.ts` is excluded, because the guide is laid out in columns by hand and
 a formatter cannot see them.
 
+## How a change reaches main
+
+`main` takes nothing but pull requests, the maintainer's included. The checks
+have to pass on top of the current `main`, so a branch that has fallen behind is
+updated first, and a change by somebody else needs an approval. A pull request
+is merged as one commit, so it should hold one change. A tag that names a
+release cannot be moved or deleted.
+
+A new tool, command or flag comes with a test, and so does a fix: one that fails
+without the change.
+
 ## Signed commits
 
-Commits on `main` are signed, with an SSH key rather than GPG: Git has
-supported it since 2.34, the key is an `ssh-ed25519` one GitHub verifies the
-same way, and there is no keyring to keep alive. The settings live in this
+Every commit in a pull request has to be signed, or GitHub refuses to merge it.
+The one commit that reaches `main` is signed by GitHub. Use an SSH key rather
+than GPG: Git has supported it since 2.34, GitHub verifies an `ssh-ed25519` key
+the same way, and there is no keyring to keep alive. The settings live in this
 repository rather than in a global config, so cloning it does not change how
 you commit anywhere else:
 
