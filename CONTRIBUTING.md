@@ -140,13 +140,15 @@ npm run test:browser
 All four Python suites install from one pinned file:
 
 ```sh
-pip install -r test/requirements.txt
+pip install --require-hashes -r test/requirements.txt
 python3 -m playwright install chromium
 ```
 
-That file is `playwright` and `pypdf`, both pinned. The encryption audit needs
-pypdf's crypto extra, since every fixture it reads back is AES-256 and pypdf
-leaves that dependency optional, so the extra is pinned with it.
+The two packages that are wanted, `playwright` and `pypdf`, stand in
+`test/requirements.in`. The file you install is made from it and names what they
+bring along as well, each with the hash of every file it was released as, so pip
+refuses anything else. The encryption audit needs pypdf's crypto extra, since
+every fixture it reads back is AES-256 and pypdf leaves that dependency optional.
 
 ## Adding a dependency
 

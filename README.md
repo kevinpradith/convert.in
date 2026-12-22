@@ -309,7 +309,7 @@ Four suites reach past the core and need Python, because the point of each is
 to check the work with something other than the library that produced it:
 
 ```sh
-pip install -r test/requirements.txt
+pip install --require-hashes -r test/requirements.txt
 python3 -m playwright install chromium
 
 npm run build
@@ -340,7 +340,7 @@ finishes fail. The mutations are seeded, so anything it finds reproduces from
 the seed in its header. CI runs sixty rounds on a push and four hundred on the
 weekly schedule, since the value is in the rare mutation.
 
-Their two Python packages are pinned in `test/requirements.txt`. Nothing else in
+Their Python packages are pinned by hash in `test/requirements.txt`. Nothing else in
 the project needs Python.
 
 ## Deliberate limits

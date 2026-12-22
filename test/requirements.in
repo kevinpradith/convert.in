@@ -1,0 +1,11 @@
+# The two Python packages the test suites need. requirements.txt is made from
+# this file and is what gets installed: it names every package these two bring
+# along, with the hash of each file, so the registry cannot hand out anything
+# else. Dependabot keeps both files in step. To do it by hand:
+#
+#   cd test && pip-compile --generate-hashes --strip-extras requirements.in
+#
+# pypdf reads an AES-encrypted file only with the crypto extra, and every
+# fixture test/encryption-audit.py checks is AES-256.
+playwright==1.63.0
+pypdf[crypto]==6.21.4

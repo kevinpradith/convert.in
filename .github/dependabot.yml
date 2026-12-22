@@ -29,8 +29,8 @@ updates:
       actions:
         patterns: ['*']
 
-  # The two Python packages the privacy job installs. Pinned in the file rather
-  # than inline in the workflow so that this can watch them.
+  # The Python packages the privacy job installs. requirements.in names the two
+  # that are wanted, and requirements.txt is made from it with every hash.
   - package-ecosystem: pip
     directory: /test
     schedule:

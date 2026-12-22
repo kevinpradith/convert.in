@@ -84,9 +84,10 @@ jobs:
 
       - run: npm ci
 
-      # Pinned in test/requirements.txt for the same reason the actions are
-      # pinned, and kept in a file rather than inline so Dependabot can see it.
-      - run: pip install -r test/requirements.txt
+      # Pinned for the same reason the actions are, and by hash: a version can
+      # gain another file after its release, and pip refuses one that is not
+      # listed. Kept in a file rather than inline so Dependabot can see it.
+      - run: pip install --require-hashes -r test/requirements.txt
 
       - run: python -m playwright install --with-deps chromium
 

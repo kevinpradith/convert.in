@@ -71,5 +71,6 @@ how to run them.
 The supply chain around those checks is pinned rather than floating: every
 GitHub Action is referenced by commit rather than by tag, since moving a tag is
 exactly how `tj-actions/changed-files` was turned into a secret exfiltrator
-across 23,000 repositories in March 2025 (CVE-2025-30066), and the two Python
-packages CI installs are pinned in `test/requirements.txt`.
+across 23,000 repositories in March 2025 (CVE-2025-30066), and the Python
+packages CI installs are pinned in `test/requirements.txt` by the hash of every
+file.
