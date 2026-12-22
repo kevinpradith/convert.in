@@ -7,5 +7,5 @@
 #
 # pypdf reads an AES-encrypted file only with the crypto extra, and every
 # fixture test/encryption-audit.py checks is AES-256.
-playwright==1.63.0
-pypdf[crypto]==6.21.4
+playwright==1.66.1
+pypdf[crypto]==7.4.2
