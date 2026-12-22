@@ -185,15 +185,28 @@ which bundles `src/cli.ts` into `dist-cli/cli.mjs` with everything in
 sees tsx or esbuild. `npm pack --dry-run` shows exactly what would go: five
 files, the sources not among them.
 
-Publishing happens in `.github/workflows/release.yml` when a release is
-published, over npm trusted publishing. There is no token in this repository:
-the workflow mints a short-lived OIDC one and npm attaches a provenance
-attestation naming the commit it was built from. That trust relationship is
-configured in the package's settings on npmjs.com and names the workflow by its
-filename, so renaming that file stops publishing until the setting follows.
+Pushing a tag starts `.github/workflows/release.yml`. Three things have to agree
+or it stops: the tag, `package.json` and `CITATION.cff`. So does the commit, which
+has to be on `main`.
 
-A release therefore needs three things to agree: `package.json`, the tag, and
-`CITATION.cff`. The workflow refuses to publish if the first two disagree.
+1. Give the version its own heading and date in `CHANGELOG.md`, and set it in
+   `package.json`, `package-lock.json` and `CITATION.cff`. Merge that.
+2. Rehearse with `gh workflow run release.yml`. It builds and packs, and asks npm
+   whether it would take the file, without sending it.
+3. `git tag -s v0.5.0 -m 'convert.in 0.5.0' && git push origin v0.5.0`
+
+One job builds the tarball once. Another attaches it to a GitHub release, with
+this version's part of the changelog as the notes; a published release is
+immutable, so a mistake in it is mended by the next version. The third stages the
+same file on npm, where nobody can install it yet. The last step is a person's:
+approve it under Staged Packages on npmjs.com, or with `npm stage approve`, which
+both ask for a second factor.
+
+There is no npm token in this repository: the workflow mints a short-lived OIDC
+one and npm attaches a provenance attestation naming the commit it was built from.
+That trust relationship is configured in the package's settings on npmjs.com and
+names the workflow by its filename, so renaming that file stops publishing until
+the setting follows.
 
 ## Scope
 

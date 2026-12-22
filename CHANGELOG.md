@@ -23,6 +23,10 @@ still change between minor versions.
 
 ### Security
 
+- **A release is built once, by a job that may not publish it.** The tarball on
+  the GitHub release and the one on npm are the same file, a published release
+  can no longer be changed, and npm shows a version only after it has been
+  approved by hand with a second factor.
 - **Vite 8.4.1.** 8.2.2 let the dev server serve files outside `server.fs.allow`
   and carried `launch-editor` command-injection advisories. Only the development
   server was affected; nothing in `dist/` changes behaviour.
