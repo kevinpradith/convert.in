@@ -1,9 +1,15 @@
 version: 2
+
+# Nothing younger than a week is offered. Most malicious releases are found and
+# taken down within days, and nobody here needs a version on the day it is out.
+# A security update does not wait: the cooldown leaves those alone.
 updates:
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     # A pull request per dependency is noise on a project this size, and the
     # bundle's licence notices have to be regenerated either way.
     groups:
@@ -25,6 +31,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ['*']
@@ -35,6 +43,8 @@ updates:
     directory: /test
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       test-tools:
         patterns: ['*']
