@@ -14,9 +14,9 @@ That is the static build in `dist/` on a CDN and nothing else, so it keeps worki
 after the network goes away and there is no server on the other end to send a file
 to.
 
-Version 0.3.0, and every tool in it works. Below 1.0.0 the CLI flags and the
-`src/core` exports can still change between minor versions, and
-[CHANGELOG.md](CHANGELOG.md) says when they do.
+Every tool in it works. Below 1.0.0 the CLI flags and the `src/core` exports can
+still change between minor versions, and [CHANGELOG.md](CHANGELOG.md) says when
+they do.
 
 <img
   alt="The convert.in landing page: the headline PDF and image tools that never upload a file, over a photograph of a sky, with the tool window rising into the bottom of the screen."
