@@ -276,6 +276,7 @@ scripts/prerender.mts  Writes the hero into dist/index.html at build time.
 scripts/build-cli.mjs  Bundles the CLI for npm, so a release ships no compiler.
 test/help.test.ts      Guards the two guides against drifting apart.
 test/         node:test over core, no framework.
+test/properties.test.ts   rules that hold for every input, tried on made-up ones.
 test/browser/   the built app driven in a real browser, under the shipped headers.
 test/encryption-audit.py  the produced PDFs read back by pypdf, not by pdf-lib.
 test/cli-smoke.py         every command driven once, end to end.

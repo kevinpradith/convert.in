@@ -17,6 +17,9 @@ updates:
       # the floor, so the major is not wanted here.
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
+      # fast-check 5 needs Node 22, and the tests run on 20 as well.
+      - dependency-name: fast-check
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /

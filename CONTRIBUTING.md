@@ -100,6 +100,13 @@ that `npm test` does not reach:
 npm run test:cli
 ```
 
+`npm test` runs two kinds of test. `test/core.test.ts` says what a function
+answers for the cases somebody thought of. `test/properties.test.ts` says what
+must hold whatever it is given, and lets fast-check make up the inputs: a page
+range never names a page the document does not have, a saved file name is never
+a path. A new function that reads text or bytes from outside belongs in the
+second one too. A failure prints the seed and path that repeat it.
+
 If you touch encryption, run the independent audit as well. It reads the files
 back with `pypdf`, so a mistake that both sides of `pdf-lib` agree on still gets
 caught:
