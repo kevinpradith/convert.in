@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import { explain } from '../core/pdf-errors.ts'
+import { start } from '../core/text.ts'
 
 /**
  * Run something at most once at a time, however many times the button is
@@ -52,6 +53,12 @@ const UNWANTED = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2
  */
 const RESERVED = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])$/i
 
+/**
+ * A dot or a space at the end is legal on Unix and silently dropped by Windows,
+ * which leaves the two disagreeing about what the file is called.
+ */
+const TRAILING = /[\s.]+$/
+
 /** Longest name handed to the downloader, well inside every filesystem's limit. */
 const NAME_LIMIT = 200
 
@@ -75,9 +82,7 @@ export function safeName(name: string): string {
     // survived the other order, because the dot was no longer at the front.
     .trim()
     .replace(/^\.+/, '')
-    // A trailing dot or space is legal on Unix and silently dropped by Windows,
-    // which leaves the two disagreeing about what the file is called.
-    .replace(/[\s.]+$/, '')
+    .replace(TRAILING, '')
   if (cleaned === '') return 'convert.in.pdf'
   const stem = cleaned.split('.')[0] ?? ''
   const safe = RESERVED.test(stem) ? `_${cleaned}` : cleaned
@@ -86,7 +91,8 @@ export function safeName(name: string): string {
   // A dot two thirds of the way through a 300-character name is part of the
   // name, not an extension.
   const extension = dot > 0 && safe.length - dot <= 16 ? safe.slice(dot) : ''
-  return safe.slice(0, NAME_LIMIT - extension.length) + extension
+  // The cut makes a new end, and that one can be a space or a dot as well.
+  return start(safe, NAME_LIMIT - extension.length).replace(TRAILING, '') + extension
 }
 
 /** Hand a blob to the browser's downloader. */

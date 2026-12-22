@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { start } from './core/text.ts'
 
 /** Small terminal helpers: no colour, only weight, to match the web UI. */
 
@@ -48,7 +49,7 @@ export const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim(
  */
 export function cap(text: string, limit = 120): string {
   if (text.length <= limit) return text
-  return `${text.slice(0, limit - 1)}…`
+  return `${start(text, limit - 1)}…`
 }
 
 /**

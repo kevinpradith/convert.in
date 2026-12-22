@@ -14,6 +14,13 @@ still change between minor versions.
 - **The name in the footer is a link.** The copyright notice said who made this
   and led nowhere. The name in it opens the author's own site now.
 
+### Fixed
+
+- **No half characters.** A value too long for its row in `convert.in info`, and
+  a download name past 200 characters, were cut by length alone. An emoji is two
+  units long, so a cut could keep half of one and print a replacement mark. A
+  cut name can no longer end in a space or a dot either, which Windows drops.
+
 ### Security
 
 - **Vite 8.4.1.** 8.2.2 let the dev server serve files outside `server.fs.allow`

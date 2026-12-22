@@ -774,6 +774,16 @@ test('a download name cannot carry anything but a name', () => {
   assert.ok(long.endsWith('.pdf'), 'the extension survives whatever else is cut')
   // What is not an extension is not treated as one.
   assert.equal(safeName('y'.repeat(250)).length, 200)
+  // An emoji is two units long, and the cut can fall between them.
+  assert.equal(
+    safeName(`${'x'.repeat(195)}\u{1f600}${'x'.repeat(9)}.pdf`),
+    `${'x'.repeat(195)}.pdf`,
+  )
+  assert.equal(
+    safeName(`${'y'.repeat(199)} ${'y'.repeat(50)}`),
+    'y'.repeat(199),
+    'no space at the end',
+  )
 
   assert.equal(stem('holiday photos.HEIC'), 'holiday photos')
   assert.equal(stem('archive.tar.gz'), 'archive.tar')
@@ -1243,6 +1253,7 @@ test('what a document says about itself is text, not instructions to a terminal'
   assert.equal(cap('short', 10), 'short')
   assert.equal(cap('x'.repeat(20), 10), `${'x'.repeat(9)}\u2026`)
   assert.equal(cap('x'.repeat(20), 10).length, 10, 'the limit counts the ellipsis')
+  assert.equal(cap('ab\u{1f600}cd', 4), 'ab\u2026', 'an emoji is kept whole or not at all')
 })
 
 test('unlock refuses a wrong password', async () => {
