@@ -314,12 +314,22 @@ export function CloudFooter() {
       */}
       <div className="bg-invert pointer-events-auto relative z-30 w-full px-6 pt-12 pb-14 lg:px-7">
         <div className="text-muted text-footnote mx-auto flex w-full max-w-[1100px] flex-wrap items-center justify-center gap-x-6 gap-y-3 sm:justify-between lg:px-0">
-          <span>© 2026 Kevin Praditiansyah</span>
+          <span>
+            © 2026{' '}
+            {/* Underlined, because a link inside a sentence that is not would
+                look like the rest of it and be found by nobody. */}
+            <a
+              href="https://kevinpradith.cv"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-ink py-1 underline underline-offset-2 transition-colors"
+            >
+              Kevin Praditiansyah
+            </a>
+          </span>
 
           <span className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3">
-            {/* Who made this, in the row a reader scans for links rather than
-                folded into the copyright notice, where it would look like the
-                rest of the sentence and be found by nobody. */}
+            {/* The same person again, in the row a reader scans for links. */}
             <a
               href="https://www.linkedin.com/in/kevinpradith/"
               target="_blank"

@@ -9,6 +9,11 @@ still change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **The name in the footer is a link.** The copyright notice said who made this
+  and led nowhere. The name in it opens the author's own site now.
+
 ### Security
 
 - **Vite 8.4.1.** 8.2.2 let the dev server serve files outside `server.fs.allow`
