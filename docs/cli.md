@@ -113,7 +113,8 @@ Three things happen to a file on the way through, and all three are the point.
 **Metadata is dropped.** Converting decodes to pixels and encodes again, so EXIF,
 GPS coordinates, camera serial numbers, editing history and colour profiles are
 left behind. A photo posted straight from a phone otherwise carries where it was
-taken.
+taken. The colours themselves stay: they are put into sRGB, which is what a
+picture without a profile is taken for.
 
 **A sideways photo is turned the right way up.** JPEG records the camera angle in
 a tag rather than in the pixels, and

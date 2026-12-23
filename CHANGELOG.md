@@ -56,6 +56,13 @@ still change between minor versions.
   be loaded, and once the connection is back a second try works. A script that
   failed is the exception in older browsers, Chrome 154 among them: they ask for
   it again only after a reload, which the message names as well.
+- **A picture keeps the colours it was saved with.** One that carries a profile
+  for wider colours than those of the web, Display P3 or Adobe RGB for example,
+  came out paler from the command line, and in a PDF made in either place. The
+  command line follows the profile now, as the browser always did, and a JPEG or
+  a PNG takes it along into the PDF, where not one of its pixels is touched. A
+  profile that is a table rather than a curve and a matrix, as some scanners
+  write, goes into a PDF too and is not followed otherwise.
 
 ### Security
 

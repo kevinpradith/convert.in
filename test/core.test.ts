@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { deflateSync, inflateSync, crc32 } from 'node:zlib'
+import { deflateSync, inflateSync } from 'node:zlib'
 import {
   PDFArray,
   PDFDict,
@@ -15,7 +15,7 @@ import {
   type PDFRef,
 } from '@cantoo/pdf-lib'
 
-import { imagesToPdf, sniffImage } from '../src/core/images-to-pdf.ts'
+import { imagesToPdf } from '../src/core/images-to-pdf.ts'
 import {
   assemblePages,
   chunkPages,
@@ -72,35 +72,9 @@ import { eachFile } from '../src/core/pile.ts'
 import { humanSize, sizeChange } from '../src/core/units.ts'
 import { numbered, safeName, stem } from '../src/ui/files.ts'
 import { matching } from '../src/ui/Dropzone.tsx'
+import { makePng, pngChunk, withChunk, withSegment } from './fixtures.ts'
 
 /* ---------- fixtures, built here so the repo carries no binary blobs ---------- */
-
-function pngChunk(type: string, data: Buffer): Buffer {
-  const length = Buffer.alloc(4)
-  length.writeUInt32BE(data.length)
-  const typed = Buffer.concat([Buffer.from(type, 'ascii'), data])
-  const checksum = Buffer.alloc(4)
-  checksum.writeUInt32BE(crc32(typed))
-  return Buffer.concat([length, typed, checksum])
-}
-
-/** Minimal grey truecolour PNG of the given size. */
-function makePng(width: number, height: number): Uint8Array {
-  const header = Buffer.alloc(13)
-  header.writeUInt32BE(width, 0)
-  header.writeUInt32BE(height, 4)
-  header[8] = 8 // bit depth
-  header[9] = 2 // colour type: truecolour
-  const stride = 1 + width * 3
-  const raw = Buffer.alloc(height * stride, 0x30)
-  for (let y = 0; y < height; y++) raw[y * stride] = 0 // per-row filter: none
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    pngChunk('IHDR', header),
-    pngChunk('IDAT', deflateSync(raw)),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ])
-}
 
 /** The same PNG, with a pHYs chunk claiming a resolution. */
 function withResolution(png: Uint8Array, dpi: number): Uint8Array {
@@ -109,12 +83,7 @@ function withResolution(png: Uint8Array, dpi: number): Uint8Array {
   data.writeUInt32BE(perMetre, 0)
   data.writeUInt32BE(perMetre, 4)
   data[8] = 1 // unit: metres
-  // Straight after the 8-byte signature and the 25-byte IHDR chunk.
-  return Buffer.concat([
-    Buffer.from(png.subarray(0, 33)),
-    pngChunk('pHYs', data),
-    Buffer.from(png.subarray(33)),
-  ])
+  return withChunk(png, 'pHYs', data)
 }
 
 /**
@@ -136,14 +105,7 @@ function withOrientation(jpeg: Uint8Array, orientation: number): Uint8Array {
   put16(orientation)
   put16(0)
   put32(0) // no second directory
-  const payload = [0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff] // "Exif\0\0"
-  const segment = [0xff, 0xe1, ((payload.length + 2) >> 8) & 0xff, (payload.length + 2) & 0xff]
-  return Buffer.concat([
-    Buffer.from(jpeg.subarray(0, 2)), // SOI
-    Buffer.from(segment),
-    Buffer.from(payload),
-    Buffer.from(jpeg.subarray(2)),
-  ])
+  return withSegment(jpeg, 0xe1, Buffer.from([0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff])) // "Exif\0\0"
 }
 
 /**
@@ -1053,12 +1015,6 @@ test('imagesToPdf takes any format once it is handed a decoder', async () => {
     [30, 15, 23],
     'each page still matches the image it came from',
   )
-})
-
-test('sniffImage trusts magic bytes, not the extension', () => {
-  assert.equal(sniffImage(makePng(2, 2)), 'png')
-  assert.equal(sniffImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), 'jpg')
-  assert.throws(() => sniffImage(new Uint8Array([0x47, 0x49, 0x46, 0x38])), /unsupported/)
 })
 
 /* ---------- page operations ---------- */

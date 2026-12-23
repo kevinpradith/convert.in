@@ -1,6 +1,7 @@
 import { PDFDocument, degrees, rgb } from '@cantoo/pdf-lib'
 import { encodeImage, sniff, type Pixels } from './images.ts'
 import { isMirrored, readImageMeta, turnFor } from './image-meta.ts'
+import { embedPicture } from './pdf-picture.ts'
 import { eachFile } from './pile.ts'
 
 export type PageSize = 'fit' | 'a4' | 'letter'
@@ -40,19 +41,6 @@ const SIZES: Record<Exclude<PageSize, 'fit'>, readonly [number, number]> = {
  * desktop calls a screen inch, and what img2pdf assumes for the same reason.
  */
 const DEFAULT_DPI = 96
-
-export type ImageKind = 'jpg' | 'png'
-
-/**
- * Identify the image from its magic bytes rather than its filename, so a
- * mislabelled .png that is really a JPEG still embeds correctly.
- */
-export function sniffImage(bytes: Uint8Array): ImageKind {
-  const format = sniff(bytes)
-  if (format === 'jpeg') return 'jpg'
-  if (format === 'png') return 'png'
-  throw new Error('unsupported image: expected JPEG or PNG')
-}
 
 /** A picture ready to be put on a page, with what its own metadata asked for. */
 interface Embeddable {
@@ -176,8 +164,7 @@ export async function imagesToPdf(
     (_, index) => names[index] ?? `image ${index + 1}`,
     async (source) => {
       const { bytes, turn, dpi } = await embeddable(source, decode)
-      const image =
-        sniffImage(bytes) === 'jpg' ? await pdf.embedJpg(bytes) : await pdf.embedPng(bytes)
+      const image = await embedPicture(pdf, bytes)
 
       // The picture as it is meant to be looked at, which for a photo taken
       // sideways is not the shape its pixels are stored in.

@@ -10,6 +10,8 @@
  * They are loaded on demand. The AVIF encoder alone is 3.5 MB, and nobody
  * should pay for it to convert a PNG to a JPEG.
  */
+import { toSrgb } from './colour.ts'
+import { readProfile } from './image-meta.ts'
 import { part, PartMissing } from './parts.ts'
 
 /**
@@ -147,6 +149,13 @@ export async function decodeWithCodec(bytes: Uint8Array, format: ImageFormat): P
     if (failure instanceof PartMissing) throw failure
     throw unreadable(format, failure)
   }
+}
+
+/** The same, with the colours put into sRGB, whatever the file was saved in. */
+export async function decodeInSrgb(bytes: Uint8Array, format: ImageFormat): Promise<Pixels> {
+  const pixels = await decodeWithCodec(bytes, format)
+  const profile = await readProfile(bytes, format)
+  return profile === null ? pixels : toSrgb(pixels, profile)
 }
 
 /**
