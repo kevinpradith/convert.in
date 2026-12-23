@@ -47,6 +47,9 @@ still change between minor versions.
   paragraph. The tests type all of them into a shell now.
 - **A link to `bin/convert.in.mjs` runs.** `docs/cli.md` describes one, and in a
   fresh clone the file was not marked as a program.
+- **No space in front of a name.** A file called ". notes.pdf" was offered as
+  " notes.pdf": the dot that hides a file was taken off, the space behind it
+  stayed.
 
 ### Security
 
