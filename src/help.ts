@@ -220,7 +220,9 @@ FORMATS
   Metadata is dropped. Converting decodes to pixels and encodes again, so EXIF,
   GPS coordinates, camera serial numbers, editing history and colour profiles
   are all left behind. That is a feature here, not an oversight: a photo posted
-  from a phone otherwise carries where it was taken.
+  from a phone otherwise carries where it was taken. The colours themselves
+  stay. They are put into sRGB, which is what a picture without a profile is
+  taken for.
 
   A sideways photo is turned the right way up. JPEG records the camera angle in
   a tag rather than in the pixels, and no other format carries that tag, so the
@@ -596,7 +598,9 @@ FORMAT
   Metadata dibuang. Konversi membongkar berkasnya jadi piksel lalu menyusunnya
   ulang, jadi EXIF, koordinat GPS, nomor seri kamera, riwayat penyuntingan dan
   profil warna semuanya ditinggal. Itu fitur, bukan kelalaian: foto yang dikirim
-  dari ponsel yang tanpa itu akan membawa lokasi tempat foto itu diambil.
+  dari ponsel yang tanpa itu akan membawa lokasi tempat foto itu diambil. Warnanya
+  sendiri tetap: diubah ke sRGB, yaitu warna yang dianggap berlaku untuk gambar
+  tanpa profil.
 
   Foto yang miring diluruskan. JPEG menyimpan sudut kameranya di sebuah tag,
   bukan di pikselnya, dan tidak ada format lain yang membawa tag itu, jadi
