@@ -1,244 +1,387 @@
 # Command line
 
-Every tool in the browser window is here, over the same `src/core`, so a
-change lands in both at once. The README covers installing it and the dozen
-commands worth knowing; this is the rest, including what each image format
-costs and what a password on a PDF does and does not protect.
+`convert.in` does in a terminal what the web app does in its window, with the same
+code. Two tools exist in the window only, Redact PDF and PDF to images, because they
+draw pages on a canvas, which a browser has and Node does not.
 
-The command is `convert.in` however it was installed; the package is
-[`convert-in`](https://www.npmjs.com/package/convert-in), because the two are
-named by different rules. Released versions carry an npm provenance attestation,
-built by the workflow in `.github/workflows/release.yml` with no publishing token
-in this repository at all.
+The tool carries a guide of its own: `convert.in help`, or `convert.in help id` for
+Bahasa Indonesia.
 
-`npm link` works the same on Windows, macOS and Linux: npm writes `convert.in`
-shims into its own bin directory, including the `.cmd` and `.ps1` ones Windows
-needs. The launcher is a Node script rather than a shell script for exactly
-that reason, and because a shell script's executable bit does not survive a
-checkout on Windows.
+## Install
 
-If npm's global prefix needs root on your machine, point a symlink at it
-instead:
+It needs [Node](https://nodejs.org) 20.19 or newer. The package is called
+[`convert-in`](https://www.npmjs.com/package/convert-in) and the command
+`convert.in`:
+
+```sh
+npm install -g convert-in
+convert.in --help
+```
+
+`npx convert-in --help` runs it without installing. Since 0.4.0 every version carries
+a [provenance statement](https://docs.npmjs.com/generating-provenance-statements)
+that names the commit it was built from.
+
+From a clone, `npm link` puts the same command on your path and runs the TypeScript
+as it is, so there is nothing to build. Where npm's own folder needs root, link the
+launcher yourself:
 
 ```sh
 ln -s "$PWD/bin/convert.in.mjs" ~/.local/bin/convert.in
 ```
 
-Then:
+## Commands
+
+| Command                   | What it does                                      | Result, beside the input |
+| ------------------------- | ------------------------------------------------- | ------------------------ |
+| [`convert`](#convert)     | Turns one image format into another, or scales it | `photo.webp`             |
+| [`compress`](#compress)   | Shrinks the pictures inside a PDF                 | `scan-compressed.pdf`    |
+| [`sign`](#sign)           | Puts a picture of a signature on a page           | `offer-signed.pdf`       |
+| [`images`](#images)       | Makes one PDF out of many images                  | `shot.pdf`               |
+| [`merge`](#merge)         | Joins PDFs                                        | `part-merged.pdf`        |
+| [`select`](#select)       | Keeps the pages you name, in that order           | `scan-selected.pdf`      |
+| [`rotate`](#rotate)       | Turns pages                                       | `scan-rotated.pdf`       |
+| [`split`](#split)         | Cuts one PDF into several                         | the folder `book-pages/` |
+| [`resize`](#resize)       | Puts every page on one paper size                 | `report-a4.pdf`          |
+| [`watermark`](#watermark) | Writes a text across the pages                    | `scan-watermarked.pdf`   |
+| [`number`](#number)       | Prints page numbers                               | `report-numbered.pdf`    |
+| [`protect`](#protect)     | Locks a PDF with a password                       | `scan-protected.pdf`     |
+| [`unlock`](#unlock)       | Takes the password off                            | `locked-unlocked.pdf`    |
+| [`info`](#info)           | Prints what a PDF is and what it says about you   | none                     |
+| [`clean`](#clean)         | Takes out what a PDF says about you               | `offer-clean.pdf`        |
+
+These flags work everywhere:
+
+| Flag                 | Meaning                                                                       |
+| -------------------- | ----------------------------------------------------------------------------- |
+| `-o`, `--out <path>` | Where to write: a file, or a folder for several files and for `split`         |
+| `-f`, `--force`      | Overwrite a file that exists, or let `split` write into a folder that is used |
+| `-h`, `--help [id]`  | Print the guide                                                               |
+| `-v`, `--version`    | Print the version                                                             |
+
+## Files
+
+**One file or many.** Every command but `split` takes as many files as you name.
+`images` and `merge` make one document out of them, the others one result for each.
+
+**Names.** Without `-o` a result lands beside its input under the name in the table
+above, and one made from several files is named after what they share: `shot-1.png`
+and `shot-2.png` become `shot.pdf`. An `-o` that ends in a slash, or that names a
+folder, puts the results into that folder.
+
+**Nothing is overwritten** without `--force`. All names are worked out before the
+first file is written, so a run that would overwrite something, or give two results
+one name, stops before it has done anything.
+
+**A file that cannot be read costs only itself.** The others are written, the ones
+that failed are named at the end, and the exit code is 1. `images` and `merge` write
+one whole document or none.
+
+**Order.** Pages follow the order the files arrive in, and most shells put
+`shot10.png` before `shot2.png`. `--sort natural` counts the way you do. A warning
+appears when the order looks like that.
+
+**Pages.** `--pages` counts from 1 and takes `3`, `1-3,7`, `8-`, `odd` and `even`.
+For `select`, a page named twice comes out twice.
+
+**Windows paths** work as they are in PowerShell and cmd. Inside WSL they are
+translated: `'C:\Users\me\shot.png'` is read from `/mnt/c/Users/me/shot.png`. Quote
+them there, or the shell eats the backslashes.
+
+## Images
+
+### convert
 
 ```sh
-convert.in                         # banner and the full guide
-convert.in help id                 # the same guide in Bahasa Indonesia
-
-convert.in convert photo.png --to webp     # -> photo.webp, beside the input
-convert.in convert *.avif --to jpeg -o out/
+convert.in convert photo.png --to webp
+convert.in convert *.avif --to jpeg --quality 90 -o out/
 convert.in convert logo.png --to webp --lossless
-convert.in images shot-*.png       # -> shot.pdf, beside the first input
-convert.in images scan-*.jpg -o scan.pdf --size a4 --margin 24
-convert.in compress passport.pdf --max-size 500kb
-convert.in merge part-1.pdf part-2.pdf -o whole.pdf
-convert.in select scan.pdf 1-3,7   # -> scan-selected.pdf
-convert.in rotate scan.pdf 90 --pages 2-4
-convert.in rotate scan.pdf 180 --pages even   # the half a duplex feeder flipped
-convert.in resize report.pdf a4    # every page on one sheet, scaled to fit
-convert.in split book.pdf 10       # -> book-pages/
-convert.in protect scan.pdf        # asks for the password, never takes it from argv
-convert.in unlock locked.pdf
-convert.in watermark scan.pdf "CONFIDENTIAL" --opacity 0.2
-convert.in number report.pdf --format "{n} / {total}" --position bottom-right
-convert.in info offer.pdf          # pages and size, what it says about who made
-                                   # it, and what its encryption really covers
-convert.in clean offer.pdf         # -> offer-clean.pdf, saying nothing
+convert.in convert shot.png jpeg --width 800
 ```
 
-`-o` is optional: without it the result is named after the input and written
-beside it. With several inputs the name comes from what they share, so
-`shot1.png … shot12.png` becomes `shot.pdf`. An `-o` that ends in a slash, or
-that names a folder, puts the results into that folder. Nothing is overwritten
-without `--force`.
+It reads PNG, JPEG, WebP, AVIF and JPEG XL and writes the same five. The window opens
+a few more, because a browser brings decoders of its own.
 
-A file that cannot be read costs only itself: the others are written, the ones
-that failed are named at the end, and the exit code is 1. `images` and `merge`
-write every file into one document or none of them.
+| Flag                 | Meaning                                                                     | Default               |
+| -------------------- | --------------------------------------------------------------------------- | --------------------- |
+| `--to <format>`      | `png`, `jpeg`, `webp`, `avif` or `jxl`; the last word can name it instead   | must be given         |
+| `--quality <1-100>`  | How much detail to keep                                                     | see [below](#quality) |
+| `--lossless`         | Change no pixel; for every format but JPEG, which has no such mode          | off                   |
+| `--background <hex>` | What goes behind transparent parts in a JPEG                                | `#ffffff`             |
+| `--width <px>`       | Scale to this width; the height follows                                     | as it is              |
+| `--height <px>`      | Scale to this height; the width follows. With both, the picture fits inside | as it is              |
+| `--stretch`          | Take `--width` and `--height` exactly, even if that changes the shape       | off                   |
 
-Page order is the order the files arrive in, which is however your shell
-expanded the glob. Most shells put `shot10.png` before `shot2.png`; this zsh has
-`numeric_glob_sort` on, so it does not. `--sort natural` counts the way you do,
-and a warning is printed whenever the incoming order looks lexical.
+What else happens on the way:
 
-Pages are 1-based, `1-3,7` and `8-` both work, and repeating a page duplicates
-it. `select`, `rotate` and `split` take their argument positionally or as a flag,
-so `select scan.pdf 1-3` and `select scan.pdf --pages 1-3` are the same thing.
+- **The metadata is dropped,** with it where a photo was taken and on which camera.
+- **A colour profile is worked in.** The picture is put into sRGB, which is what a
+  picture without a profile is taken for, so it looks the same without one. One kind
+  of profile, made of tables instead of a formula, is dropped without that.
+- **A photo stored on its side is turned upright.** JPEG notes in a tag how the camera
+  was held. The turn is made in the pixels instead, so it holds in every program.
+- **Transparent parts of a JPEG are filled** with `--background`. The other formats
+  keep them.
+- **Only the first frame** of an animation is kept.
 
-Windows paths are translated automatically, so `'C:\Users\me\shot.png'` resolves
-to `/mnt/c/Users/me/shot.png`. Quote it, or the shell eats the backslashes before
-the CLI ever sees them.
+#### Quality
 
-## Image formats
+The scales of the formats do not mean the same, so the defaults differ. They are
+chosen to look alike.
 
-`convert` reads PNG, JPEG, WebP, AVIF and JPEG XL and writes the same five. The
-browser app reads six more, because the only decoders for those are the ones a
-browser already ships: GIF, BMP, ICO and SVG in all of them, HEIC and TIFF in
-Safari.
+| Format  | Default  | Why                                                                              |
+| ------- | -------- | -------------------------------------------------------------------------------- |
+| JPEG    | 80       | the usual setting on the web, and the reference for the others                   |
+| WebP    | 82       | as close to the original as JPEG 80, [measured by Malte Ubl][quality] with DSSIM |
+| AVIF    | 64       | the same                                                                         |
+| JPEG XL | 75       | the default of libjxl                                                            |
+| PNG     | lossless | made smaller with Oxipng, which changes no pixel                                 |
 
-Both surfaces run the same WebAssembly codecs, the ones
-[Squoosh](https://github.com/GoogleChromeLabs/squoosh) settled on after
-measuring, packaged as [jSquash](https://github.com/jamsinclair/jSquash) and
-licensed Apache-2.0: MozJPEG, libwebp, libavif, libjxl and Oxipng. So a file
-converted in the window and the same file converted at the prompt come out
-identical. They are loaded on demand, because the AVIF encoder alone is 3.5 MB
-and nobody should download it to turn a PNG into a JPEG.
+[quality]: https://www.industrialempathy.com/posts/avif-webp-quality-settings/
 
-The browser decodes with `createImageBitmap` first and falls back to those same
-codecs, which is what makes the extra six formats work and what makes JPEG XL
-work in a browser that has never heard of it.
+#### Window and terminal
 
-Quality is 1 to 100. The scales are not comparable between formats, so the
-defaults are deliberately different numbers, chosen to look alike rather than to
-read alike. JPEG 80 is the long-standing web default and the point past which
-MozJPEG's gains flatten out; the WebP and AVIF figures come from
-[Malte Ubl's DSSIM measurements](https://www.industrialempathy.com/posts/avif-webp-quality-settings/)
-against JPEG at matched quality; JPEG XL's is libjxl's own.
+Both run the same encoders: MozJPEG, libwebp, libavif, libjxl and Oxipng, compiled to
+WebAssembly and packaged by [jSquash](https://github.com/jamsinclair/jSquash), which
+took them from [Squoosh](https://github.com/GoogleChromeLabs/squoosh). In Chrome, a
+PNG, JPEG or WebP turned into one of those three comes out byte for byte the same in
+both. With AVIF and JPEG XL the bytes differ and the picture looks the same: the
+browser reads them with a decoder of its own, and the page writes them on several
+threads.
 
-| Format  | Default  | Why                                                                                |
-| ------- | -------- | ---------------------------------------------------------------------------------- |
-| JPEG    | 80       | the reference                                                                      |
-| WebP    | 82       | measured equal to JPEG 80                                                          |
-| AVIF    | 64       | measured equal to JPEG 80, at roughly a third off the size                         |
-| JPEG XL | 75       | libjxl's default, on the libjpeg scale                                             |
-| PNG     | lossless | then run through Oxipng, which on flat graphics is routinely an order of magnitude |
+### images
 
-Three things happen to a file on the way through, and all three are the point.
+```sh
+convert.in images shot-*.png
+convert.in images scan-*.jpg -o scan.pdf --size a4 --margin 24
+```
 
-**Metadata is dropped.** Converting decodes to pixels and encodes again, so EXIF,
-GPS coordinates, camera serial numbers, editing history and colour profiles are
-left behind. A photo posted straight from a phone otherwise carries where it was
-taken. The colours themselves stay: they are put into sRGB, which is what a
-picture without a profile is taken for.
+A JPEG or a PNG goes into the PDF as it is. Other formats are written as PNG first,
+which loses nothing.
 
-**A sideways photo is turned the right way up.** JPEG records the camera angle in
-a tag rather than in the pixels, and
-[no other format carries that tag](https://zpl.fi/exif-orientation-in-different-formats/),
-so the rotation is baked into the pixels instead. Both sides do this: the
-browser through `createImageBitmap`'s `imageOrientation: 'from-image'`, and the
-CLI through MozJPEG's own orientation handling. `test/browser/suite.py` bolts an
-orientation tag onto a JPEG by hand and checks a 240x180 file comes out 180x240.
+| Flag                      | Meaning                                                          | Default                   |
+| ------------------------- | ---------------------------------------------------------------- | ------------------------- |
+| `--size <mode>`           | `fit` cuts the page to the picture; or `a4`, `letter`            | `fit`                     |
+| `--orientation <way>`     | `auto`, `portrait` or `landscape`                                | `auto`                    |
+| `--dpi <n>`               | How many pixels make an inch when the page is cut to the picture | what the file says, or 96 |
+| `--margin <pt>`           | White border, in points (72 to the inch)                         | 0                         |
+| `--sort <given\|natural>` | The order of the files, see [Files](#files)                      | `given`                   |
 
-**Transparency is flattened for JPEG**, which has no alpha channel, onto
-`--background` (white unless told otherwise). Every other format keeps it. Without
-this, transparent pixels land on whatever was underneath them, which in most
-drawing tools is black.
+## PDF
 
-Animation is not kept: an animated GIF or WebP converts as its first frame.
+### compress
+
+```sh
+convert.in compress scan.pdf
+convert.in compress scan.pdf --quality 40 --max-side 1200
+convert.in compress passport.pdf --max-size 500kb
+```
+
+Writes the JPEG pictures inside again, smaller. That is nearly all the weight of a
+scan. A picture stays as it was when the new one would not be smaller, and text, drawings
+and other kinds of pictures are never touched, so a PDF that is only text keeps its
+size. The tool says so.
+
+| Flag                | Meaning                                                        | Default |
+| ------------------- | -------------------------------------------------------------- | ------- |
+| `--quality <1-100>` | Quality of the pictures                                        | 55      |
+| `--max-side <px>`   | Shrink pictures whose longer side has more pixels than this    | off     |
+| `--max-size <size>` | Try harder and harder until the file is under `500kb` or `2mb` | off     |
+
+With `--max-size` every try starts from the original. A file that is small enough
+already is copied, and when no try gets there, the smallest one is written and the
+tool says what is missing. A kilobyte is 1,000 bytes here, so a form that means 1,024
+accepts the file too.
+
+### sign
+
+```sh
+convert.in sign offer.pdf signature.png
+convert.in sign offer.pdf signature.png --pages 1,4 --position top-right --width 200
+```
+
+Draws the picture onto the page, the way signing a printout and scanning it does. It
+proves nothing about who signed or whether the file was changed later. A PNG with a
+transparent background lets the paper show through.
+
+| Flag                 | Meaning                                                | Default        |
+| -------------------- | ------------------------------------------------------ | -------------- |
+| `--signature <file>` | The picture; the last word can name it instead         | must be given  |
+| `--pages <ranges>`   | Which pages                                            | the last       |
+| `--position <place>` | `top` or `bottom`, then `-left`, `-center` or `-right` | `bottom-right` |
+| `--width <pt>`       | Width on the page, in points                           | 150            |
+| `--margin <pt>`      | Distance from the edges, in points                     | 36             |
+
+### merge
+
+```sh
+convert.in merge part-1.pdf part-2.pdf -o whole.pdf
+```
+
+`--sort natural` orders the files the way a person counts, see [Files](#files).
+Bookmarks come along. Form fields do not, here and with `select` and `split`, and you
+are told before it happens.
+
+### select
+
+```sh
+convert.in select scan.pdf 1-3,7
+convert.in select scan.pdf --pages 5,1-3
+```
+
+Keeps the pages you name, in the order you name them, so it also reorders, deletes
+and repeats pages. Bookmarks follow their pages. Name the pages with `--pages` to
+give it several files.
+
+### rotate
+
+```sh
+convert.in rotate scan.pdf
+convert.in rotate scan.pdf 180 --pages even
+```
+
+Turns pages clockwise. The angle is a multiple of 90, as the last word or with
+`--by`; without one it is 90. `--pages` says which pages, otherwise it is all of them.
+
+### split
+
+```sh
+convert.in split book.pdf 10
+```
+
+Writes a folder of PDFs with this many pages in each, 1 when you name no number.
+`--every 10` says the same.
+
+### resize
+
+```sh
+convert.in resize report.pdf
+convert.in resize scan.pdf letter --margin 18
+```
+
+Scales each page to fit one paper size and centres it, so nothing is stretched and
+nothing is cut off. Comments and form fields are scaled along.
+
+| Flag                  | Meaning                                                                  | Default |
+| --------------------- | ------------------------------------------------------------------------ | ------- |
+| `--size <paper>`      | `a4`, `letter`, `legal`, `a3` or `a5`; the last word can name it instead | `a4`    |
+| `--orientation <way>` | `auto` turns the paper to match each page; or `portrait`, `landscape`    | `auto`  |
+| `--margin <pt>`       | White border, in points                                                  | 0       |
+
+### watermark
+
+```sh
+convert.in watermark scan.pdf "CONFIDENTIAL" --opacity 0.2
+```
+
+| Flag                | Meaning                                    | Default       |
+| ------------------- | ------------------------------------------ | ------------- |
+| `--text <words>`    | The text; the last word can say it instead | must be given |
+| `--pages <ranges>`  | Which pages                                | all           |
+| `--opacity <0-1>`   | How strong it is                           | 0.12          |
+| `--angle <degrees>` | How far it leans                           | 45            |
+| `--text-size <pt>`  | Size of the letters                        | fits the page |
+
+### number
+
+```sh
+convert.in number report.pdf --format "{n} / {total}" --position bottom-right
+```
+
+| Flag                 | Meaning                                                | Default         |
+| -------------------- | ------------------------------------------------------ | --------------- |
+| `--format <text>`    | What to print; `{n}` is the page, `{total}` the count  | `{n}`           |
+| `--start <n>`        | The first number                                       | 1               |
+| `--pages <ranges>`   | Which pages                                            | all             |
+| `--position <place>` | `top` or `bottom`, then `-left`, `-center` or `-right` | `bottom-center` |
+| `--text-size <pt>`   | Size of the digits                                     | 10              |
+| `--margin <pt>`      | Distance from the edge, in points                      | 28              |
+
+A watermark and a page number are written in Helvetica, one of the fonts a PDF reader
+brings along. It covers the characters of Western European languages; other text is
+refused with a message.
+
+### info
+
+```sh
+convert.in info offer.pdf
+```
+
+Prints the number of pages, the size of the file and of the first page, whether it is
+locked and what the lock leaves readable, and everything the file says about whoever
+made it: author, software, dates and what a program added of its own.
+
+### clean
+
+```sh
+convert.in clean offer.pdf
+convert.in clean *.pdf -o sent/
+```
+
+Takes all of that out, the hidden XMP copy of it included. The pages stay as they are.
 
 ## Passwords
 
-Encryption is AES-256 written as `V 5` / `R 6`, which is the setting Acrobat
-calls **Acrobat X and later**, its strongest. The test suite reads those markers
-straight out of the produced bytes rather than trusting the library.
+### protect
 
-Acrobat's two passwords are both here. The **open password** is needed to read
-the file at all; the **permissions password** lifts the restrictions (printing,
-changes, copying). Acrobat refuses to let the two be identical and so does this:
-if they match, anyone who can open the file already holds owner rights and the
-restrictions are decoration.
+```sh
+convert.in protect scan.pdf
+convert.in protect scan.pdf --printing low --no-copying
+```
 
-The CLI asks for passwords rather than taking them as arguments, because a
-password in `argv` lands in shell history and is visible in `ps`. Pipe one in for
-scripts:
+Locks with AES-256, which Acrobat calls "Acrobat X and later". Without
+`--open-password` it asks for the password on the screen, and that is the better way:
+one typed as an argument stays in the history of your shell and shows up in the list of
+running programs.
+
+| Flag                          | Meaning                                                        | Default   |
+| ----------------------------- | -------------------------------------------------------------- | --------- |
+| `--open-password <pw>`        | Needed to read the file                                        | asked for |
+| `--permissions-password <pw>` | Needed to lift the limits below; must not be the open password | none      |
+| `--password <pw>`             | The password the file has already, if it is locked             | none      |
+| `--printing <level>`          | `none`, `low` or `high`                                        | `high`    |
+| `--changes <level>`           | `none`, `assembly`, `forms`, `comments` or `any`               | `any`     |
+| `--no-copying`                | Do not allow text and pictures to be copied                    | allowed   |
+
+`--changes assembly` allows adding, removing and turning pages, `forms` filling in
+forms, `comments` forms and comments, and `any` everything. Screen readers are always
+let in.
+
+### unlock
+
+```sh
+convert.in unlock locked.pdf
+```
+
+Opens files with the older kinds of encryption too: RC4 with 40 and 128 bits, AES with
+128 and 256. To give an old file the current one, unlock it and protect it again. On
+Linux and macOS the unlocked copy can be read by your own account only.
+
+`--password <pw>` names the password. In a script, hand it over without writing it into
+the command:
 
 ```sh
 printf '%s' "$PASSWORD" | convert.in unlock locked.pdf
 ```
 
-Passing `--open-password` or `--password` still works and prints a warning saying
-why it is a bad idea. In the web app, password fields are never persisted and are
-cleared as soon as the file is saved.
+### What a password does not do
 
-Screen-reader access is always permitted, which is what Acrobat also forces for
-256-bit AES. Denying a screen reader is not a restriction worth offering.
+These limits come from the format and hold for files made with Acrobat too.
 
-#### What it does not do
+- **Limits on printing, changing and copying are a request.** A reader is asked to
+  honour them. Whoever has the open password can take them off, and a file that has
+  only a permissions password opens for everybody, in every command here as well: what
+  comes out carries no limits any more. Only an open password keeps a document shut.
+- **Encryption does not prove that a file is unchanged.** It is AES in CBC mode without
+  a check on the content. Researchers have used gaps like this one to get at the
+  contents of locked files in
+  [all 27 readers they tried](https://www.pdf-insecurity.org/encryption/encryption.html).
+  A digital signature would prove it, and `sign` does not make one.
+- **A short password is a weak one.** Somebody with the file can try as many as they
+  like. Only the first 127 bytes count, so a longer password is refused.
 
-Three limits are worth stating plainly, because none of them are defects in this
-tool: they are properties of the format, and they hold for Acrobat too.
-
-**Permissions are a request, not a lock.** Printing, copying and editing are bits
-in the `/P` field that a reader is expected to honour. Revision 6 stores them
-again inside the encrypted `/Perms` entry, so tampering with them is detectable,
-but a reader that simply ignores `/P` will print the document anyway.
-
-Two consequences are worth being blunt about, because both were confirmed
-against this tool rather than assumed:
-
-- **Whoever holds the open password can remove the restrictions**, including
-  with `convert.in unlock`. Anyone able to decrypt the file holds the file
-  encryption key, and the permissions password protects nothing from them. Set
-  restrictions to state an intention, not to enforce one against a reader who
-  already has the document open.
-- **A permissions-only file comes apart with no password at all.** Its open
-  password is empty, so it is not asked for. The CLI now says so instead of
-  prompting for a secret that is not required.
-
-Only an open password keeps a document from being read.
-
-**Encryption is not a signature.** `AESV3` is AES in CBC mode with no integrity
-check, so ciphertext can be altered without the change being detected. [Practical
-Decryption exFiltration](https://dl.acm.org/doi/10.1145/3319535.3354214) (ACM CCS 2019) turned that malleability into working attacks against all 27 readers its
-authors tested. [ISO/TS 32003:2023](https://pdfa.org/pdf-2-0-adds-aes-gcm-support/)
-adds AES-GCM to PDF 2.0 to close it, but Acrobat does not read GCM yet, so AESV3
-remains the only choice a recipient can actually open. An encrypted PDF keeps its
-contents from someone without the password; it does not prove the file arrived
-the way it left. A digital signature does that, and this tool does not sign.
-
-That paper's other attack needs a _partially_ encrypted file, which the format
-permits and some writers produce. This one never does: `/StmF` and `/StrF` both
-point at the standard crypt filter, and the audit greps the finished bytes for
-the source document's own title, author, page text and field names to prove none
-of them survived in the clear.
-
-**The password is the whole strength.** Revision 6 derives the key with a
-hardened SHA-2 loop rather than the single MD5 of the older revisions, which
-makes each guess far more expensive, but it is not a memory-hard function such as
-Argon2 and offline guessing is still the attack that matters. A short password is
-a short password whatever the cipher is.
-
-The encryption is checked against an implementation that is not the one writing
-it. `test/encryption-audit.py` opens the produced files with **pypdf** and
-asserts, among other things, that the encryption dictionary is `/V 5 /R 6
-/CFM /AESV3` with `/U` and `/O` at 48 bytes and `/UE`, `/OE`, `/Perms` at 32, 32
-and 16; that the right password opens the file and a wrong or empty one does
-not; that `--printing low` really clears the high-resolution bit; and that
-title, author, keywords and form fields survive both locking and unlocking.
-
-```sh
-npm run audit:fixtures -- ./fixtures     # writes the documents to inspect
-python3 test/encryption-audit.py ./fixtures
-```
-
-The fixtures are generated rather than committed: the audit needs a document with
-something to lose, and a binary blob in the repository would itself have to be
-trusted. `pypdf` is the only extra requirement.
-
-**Files this project did not write open too.** Every earlier standard revision is
-still in circulation, so the audit has pypdf write the same document five ways,
-RC4-40, RC4-128, AES-128, AES-256 revision 5 and AES-256 revision 6, and drives
-`convert.in unlock` against each. All five open with the right password, refuse
-the wrong one, keep their metadata, and re-protect as AES-256 revision 6, which
-is the way to bring an old file up to the current cipher: unlock it, then lock it
-again.
-
-Two defects it caught, both now fixed:
-
-- Unlocking used to lose the document's title, author, subject and keywords. The
-  decrypting re-parse drops the trailer's `/Info` reference, so the information
-  dictionary was still in the file with nothing pointing at it.
-- The unlocked file kept the old encryption dictionary as an orphan object. Some
-  readers, including this project's own, scan for `/Encrypt` and so called the
-  unlocked file locked.
-
-`pdf to images` has no CLI equivalent: pdf.js rasterises onto a canvas, which the
-browser has and Node does not.
+A PDF may also be locked in part and leave its pages readable. `info` names what is
+open in such a file. Files written here are always locked as a whole.
 
 ---
 
