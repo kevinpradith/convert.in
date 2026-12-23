@@ -66,12 +66,12 @@ import {
   turnOf,
   watermarkPdf,
 } from '../src/core/pdf-stamp.ts'
-import { isMirrored, readImageMeta, turnFor } from '../src/core/image-meta.ts'
+import { firstFrame, isMirrored, readImageMeta, turnFor } from '../src/core/image-meta.ts'
 import { eachFile } from '../src/core/pile.ts'
 import { humanSize, sizeChange } from '../src/core/units.ts'
 import { numbered, safeName, stem } from '../src/ui/files.ts'
 import { matching } from '../src/ui/Dropzone.tsx'
-import { makePng, pngChunk, withChunk, withOrientation } from './fixtures.ts'
+import { longWebp, makePng, pngChunk, webpFrame, withChunk, withOrientation } from './fixtures.ts'
 
 /* ---------- fixtures, built here so the repo carries no binary blobs ---------- */
 
@@ -927,12 +927,16 @@ test('imagesToPdf: a photo taken sideways is not a sideways page', async () => {
   assert.deepEqual(upright.getPage(0).getSize(), { width: 300, height: 150 })
 
   for (const orientation of [6, 8]) {
-    const pdf = await PDFDocument.load(await imagesToPdf([withOrientation(jpeg, orientation)]))
-    assert.deepEqual(
-      pdf.getPage(0).getSize(),
-      { width: 150, height: 300 },
-      `orientation ${orientation} is a quarter turn, so the page stands up`,
-    )
+    // Cameras write the numbers of the tag either way round.
+    for (const order of ['II', 'MM'] as const) {
+      const photo = withOrientation(jpeg, orientation, order)
+      const pdf = await PDFDocument.load(await imagesToPdf([photo]))
+      assert.deepEqual(
+        pdf.getPage(0).getSize(),
+        { width: 150, height: 300 },
+        `orientation ${orientation} (${order}) is a quarter turn, so the page stands up`,
+      )
+    }
   }
   // 3 is a half turn, which leaves the shape alone.
   const halfTurn = await PDFDocument.load(await imagesToPdf([withOrientation(jpeg, 3)]))
@@ -1764,6 +1768,58 @@ test('every format written here can be read back', async () => {
     assert.equal(sniff(encoded), format, `${format} is written with its own signature`)
     const back = await decodeImage(encoded)
     assert.deepEqual([back.width, back.height], [24, 16], `${format} keeps the size`)
+  }
+})
+
+/**
+ * The WebP decoder takes one picture. Handed an animation it answered with
+ * nothing, and a sound file was turned away as a damaged one.
+ */
+test('an animated WebP is read as the first thing it shows', async () => {
+  const still = (first: number, lossless: boolean) => {
+    // No two neighbours alike, and some more see-through than others.
+    const data = Uint8ClampedArray.from({ length: 6 * 4 * 4 }, (_, at) => first + at)
+    return encodeImage({ data, width: 6, height: 4 }, { format: 'webp', lossless })
+  }
+  for (const lossless of [true, false]) {
+    const one = await still(1, lossless)
+    const two = await still(90, lossless)
+    const moving = longWebp(0x12, 6, 4, webpFrame(one, [6, 4]), webpFrame(two, [6, 4]))
+    assert.deepEqual(await decodeImage(moving), await decodeImage(one))
+    // A lossy one with see-through pixels has the long form to begin with.
+    if (!lossless) assert.deepEqual(Buffer.from(firstFrame(moving)!.still), Buffer.from(one))
+
+    // Without the mark that it moves, a frame is one more chunk nobody asked for.
+    const chunks = one.subarray(lossless ? 12 : 30)
+    const stray = longWebp(0x10, 6, 4, webpFrame(two, [6, 4]), chunks)
+    assert.deepEqual(await decodeImage(stray), await decodeImage(one))
+  }
+})
+
+test('a frame keeps its place on an animation it does not fill', async () => {
+  const still = (width: number, height: number) => {
+    const data = Uint8ClampedArray.from({ length: width * height * 4 }, (_, at) =>
+      at % 4 === 3 ? 255 : 10 + at,
+    )
+    return encodeImage({ data, width, height }, { format: 'webp', lossless: true })
+  }
+  const small = await still(2, 2)
+  const { data, ...size } = await decodeImage(longWebp(2, 6, 4, webpFrame(small, [2, 2], [4, 2])))
+  assert.deepEqual(size, { width: 6, height: 4 })
+  const lines = (channel: number) =>
+    Array.from({ length: 4 }, (_, y) =>
+      Array.from({ length: 6 }, (_, x) => data[(y * 6 + x) * 4 + channel]).join(' '),
+    )
+  assert.deepEqual(lines(0), ['0 0 0 0 0 0', '0 0 0 0 0 0', '0 0 0 0 10 14', '0 0 0 0 18 22'])
+  assert.deepEqual(lines(3), ['0 0 0 0 0 0', '0 0 0 0 0 0', '0 0 0 0 255 255', '0 0 0 0 255 255'])
+
+  for (const [why, file] of [
+    ['past the right edge', longWebp(2, 6, 4, webpFrame(small, [2, 2], [6, 0]))],
+    ['past the bottom', longWebp(2, 6, 4, webpFrame(await still(6, 4), [6, 4], [0, 2]))],
+    ['on more than anything can hold', longWebp(2, 20_000, 20_000, webpFrame(small, [2, 2]))],
+    ['nowhere to be found', longWebp(2, 6, 4)],
+  ] as const) {
+    await assert.rejects(decodeImage(file), /this WEBP could not be read/, `a frame ${why}`)
   }
 })
 

@@ -50,6 +50,13 @@ function big32(bytes: Uint8Array, at: number): number {
   )
 }
 
+/** A number of so many bytes with the smallest of them first. */
+function little(bytes: Uint8Array, at: number, length: number): number {
+  let value = 0
+  for (let next = at + length - 1; next >= at; next--) value = value * 0x100 + (bytes[next] ?? 0)
+  return value
+}
+
 function ascii(bytes: Uint8Array, at: number, length: number): string {
   return String.fromCharCode(...bytes.subarray(at, at + length))
 }
@@ -100,17 +107,8 @@ function pngMeta(bytes: Uint8Array): ImageMeta {
 function tiffMeta(bytes: Uint8Array, start: number): ImageMeta {
   const order = ascii(bytes, start, 2)
   if (order !== 'II' && order !== 'MM') return UPRIGHT
-  const little = order === 'II'
-  const u16 = (at: number) =>
-    little ? ((bytes[at + 1] ?? 0) << 8) | (bytes[at] ?? 0) : big16(bytes, at)
-  const u32 = (at: number) =>
-    little
-      ? ((bytes[at + 3] ?? 0) * 0x1000000 +
-          ((bytes[at + 2] ?? 0) << 16) +
-          ((bytes[at + 1] ?? 0) << 8) +
-          (bytes[at] ?? 0)) >>>
-        0
-      : big32(bytes, at)
+  const u16 = (at: number) => (order === 'II' ? little(bytes, at, 2) : big16(bytes, at))
+  const u32 = (at: number) => (order === 'II' ? little(bytes, at, 4) : big32(bytes, at))
 
   if (u16(start + 2) !== 42) return UPRIGHT
   const ifd = start + u32(start + 4)
@@ -202,6 +200,66 @@ export function jpegChannels(bytes: Uint8Array): number | null {
   return null
 }
 
+/* ---------------------------------- WebP --------------------------------- */
+
+/** A WebP is one chunk after another, each padded to an even length it does not count. */
+function* webpChunks(bytes: Uint8Array): Generator<{ name: string; data: Uint8Array }> {
+  let at = 12
+  while (at + 8 <= bytes.length) {
+    const length = little(bytes, at + 4, 4)
+    yield { name: ascii(bytes, at, 4), data: bytes.subarray(at + 8, at + 8 + length) }
+    at += 8 + length + (length % 2)
+  }
+}
+
+/** Two of the marks in the first byte of a VP8X chunk. */
+const MOVES = 0x02
+const MAY_BE_CLEAR = 0x10
+
+/** One picture out of an animation, and its place on the whole of it. */
+export interface Frame {
+  /** The picture as a WebP of its own. */
+  still: Uint8Array
+  x: number
+  y: number
+  /** The size of the animation, which a frame does not have to fill. */
+  width: number
+  height: number
+}
+
+/**
+ * What an animated WebP shows first, or null for one that does not move.
+ *
+ * A frame holds the same chunks as a still picture, behind its place and its
+ * size, so it is one again once it has the start of a file. RFC 9649, 2.7.1.1.
+ */
+export function firstFrame(bytes: Uint8Array): Frame | null {
+  let whole: Uint8Array | undefined
+  for (const { name, data } of webpChunks(bytes)) {
+    if (name === 'VP8X' && (data[0] ?? 0) & MOVES) whole = data
+    if (name !== 'ANMF' || whole === undefined || data.length < 16) continue
+
+    const still = new Uint8Array(30 + data.length - 16)
+    const view = new DataView(still.buffer)
+    still.set(new TextEncoder().encode('RIFF----WEBPVP8X'))
+    view.setUint32(4, still.length - 8, true)
+    view.setUint32(16, 10, true)
+    still[20] = MAY_BE_CLEAR
+    // Both write a size as one less than it is, in three bytes a side.
+    still.set(data.subarray(6, 12), 24)
+    still.set(data.subarray(16), 30)
+
+    return {
+      still,
+      x: little(data, 0, 3) * 2,
+      y: little(data, 3, 3) * 2,
+      width: little(whole, 4, 3) + 1,
+      height: little(whole, 7, 3) + 1,
+    }
+  }
+  return null
+}
+
 /* --------------------------------- colours -------------------------------- */
 
 /**
@@ -257,14 +315,8 @@ async function pngProfile(bytes: Uint8Array): Promise<Uint8Array | null> {
   return null
 }
 
-/** A WebP is one chunk after another, each padded to an even length it does not count. */
 function webpProfile(bytes: Uint8Array): Uint8Array | null {
-  let at = 12
-  while (at + 8 <= bytes.length) {
-    const length = new DataView(bytes.buffer, bytes.byteOffset + at + 4, 4).getUint32(0, true)
-    if (ascii(bytes, at, 4) === 'ICCP') return bytes.subarray(at + 8, at + 8 + length)
-    at += 8 + length + (length % 2)
-  }
+  for (const { name, data } of webpChunks(bytes)) if (name === 'ICCP') return data
   return null
 }
 

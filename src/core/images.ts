@@ -11,7 +11,7 @@
  * should pay for it to convert a PNG to a JPEG.
  */
 import { toSrgb } from './colour.ts'
-import { readProfile } from './image-meta.ts'
+import { firstFrame, readProfile, type Frame } from './image-meta.ts'
 import { part, PartMissing } from './parts.ts'
 
 /**
@@ -317,11 +317,15 @@ async function runCodec(
         // lives in the JPEG and every format this writes to drops it.
         async (jpeg) => decoded(await jpeg.default(data, { preserveOrientation: !asStored })),
       )
-    case 'webp':
-      return withCodec(
+    case 'webp': {
+      // This decoder takes one picture and refuses an animation.
+      const frame = firstFrame(bytes)
+      const picture = await withCodec(
         () => import('@jsquash/webp/decode.js'),
-        async (webp) => decoded(await webp.default(data)),
+        async (webp) => decoded(await webp.default(frame === null ? data : buffer(frame.still))),
       )
+      return frame === null ? picture : placed(picture, frame)
+    }
     case 'avif':
       return withCodec(
         () => import('@jsquash/avif/decode.js'),
@@ -333,6 +337,21 @@ async function runCodec(
         async (jxl) => decoded(await jxl.default(data)),
       )
   }
+}
+
+/** A frame on the whole of its animation, which is clear wherever the frame does not reach. */
+function placed(frame: Pixels, { x, y, width, height }: Frame): Pixels {
+  if (x + frame.width > width || y + frame.height > height) {
+    throw new Error('a frame reaches past the edge of its animation')
+  }
+  if (frame.width === width && frame.height === height) return frame
+  checked({ width, height })
+  const data = new Uint8ClampedArray(width * height * 4)
+  const row = frame.width * 4
+  for (let line = 0; line < frame.height; line++) {
+    data.set(frame.data.subarray(line * row, (line + 1) * row), ((y + line) * width + x) * 4)
+  }
+  return { data, width, height }
 }
 
 /** A decoder that answers null has been handed something it could not parse. */

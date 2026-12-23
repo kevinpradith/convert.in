@@ -21,7 +21,15 @@ import {
 } from '../src/core/images.ts'
 import { imagesToPdf } from '../src/core/images-to-pdf.ts'
 import { signPdf } from '../src/core/pdf-sign.ts'
-import { makePng, onlyPicture, withChunk, withSegment } from './fixtures.ts'
+import {
+  longWebp,
+  makePng,
+  onlyPicture,
+  webpChunk,
+  webpFrame,
+  withChunk,
+  withSegment,
+} from './fixtures.ts'
 
 /*
   The colours expected here are not worked out by the code under test. They are
@@ -204,23 +212,16 @@ const PUT: Record<
     )
   },
 
-  // The short form of a WebP has no room for anything but the picture, so it
-  // becomes the long one: a list of what is in it and the size, then the rest.
-  webp: (picture, profile) => {
-    const little = (value: number, bytes: number) =>
-      Buffer.from(Array.from({ length: bytes }, (_, at) => (value >> (8 * at)) & 0xff))
-    const chunk = (name: string, body: Uint8Array) =>
-      Buffer.concat([text(name), little(body.length, 4), body, Buffer.alloc(body.length % 2)])
-    const size = [little(COLOURS.length * FIELD - 1, 3), little(FIELD - 1, 3)]
-    const body = Buffer.concat([
-      text('WEBP'),
-      chunk('VP8X', Buffer.concat([little(0x20, 4), ...size])),
-      chunk('ODD ', text('odd')),
-      chunk('ICCP', profile),
+  // The short form of a WebP has no room for anything but the picture.
+  webp: (picture, profile) =>
+    longWebp(
+      0x20,
+      COLOURS.length * FIELD,
+      FIELD,
+      webpChunk('ODD ', text('odd')),
+      webpChunk('ICCP', profile),
       picture.subarray(12),
-    ])
-    return Buffer.concat([text('RIFF'), little(body.length, 4), body])
-  },
+    ),
 
   // One more box in the list of properties. The three boxes around the list say
   // how long they are, and one says where in the file the pixels are.
@@ -450,6 +451,12 @@ test('a picture is opened in the colours it was saved in', async () => {
     const opened = await decodeImage(PUT[format](plain, P3))
     assertClose(middles(opened), IN_P3, near, `${format} in Display P3`)
   }
+
+  // An animation has one profile, in front of its frames and good for all of them.
+  const size: [number, number] = [COLOURS.length * FIELD, FIELD]
+  const still = await encodeImage(fields(COLOURS), { format: 'webp', lossless: true })
+  const moving = longWebp(0x22, ...size, webpChunk('ICCP', P3), webpFrame(still, size))
+  assertClose(middles(await decodeImage(moving)), IN_P3, 1, 'an animated webp in Display P3')
 })
 
 /** What a document says about the colours of its one picture, and the picture. */
