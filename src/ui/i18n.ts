@@ -61,7 +61,7 @@ const en = {
     convert: { label: 'Convert images', hint: 'PNG, JPEG, WebP, AVIF, JPEG XL' },
     compress: { label: 'Compress PDF', hint: 'Re-encode the pictures inside' },
     sign: { label: 'Sign PDF', hint: 'Draw a signature onto a page' },
-    images: { label: 'Images to PDF', hint: 'Any image, one per page' },
+    images: { label: 'Images to PDF', hint: 'One image on each page' },
     organize: { label: 'Organize PDF', hint: 'Merge, reorder, rotate, split' },
     export: { label: 'PDF to images', hint: 'Rasterise pages out' },
     protect: { label: 'Protect PDF', hint: 'Password, Acrobat-grade' },
@@ -72,7 +72,7 @@ const en = {
   convert: {
     emptyTitle: 'Drop images here',
     emptyHint:
-      'PNG, JPEG, WebP, AVIF, JPEG XL, GIF, BMP, TIFF, ICO, HEIC and SVG go in. PNG, JPEG, WebP, AVIF and JPEG XL come out. Nothing is uploaded, and every scrap of metadata, EXIF and GPS included, is left behind.',
+      'PNG, JPEG, WebP, AVIF, JPEG XL, GIF, BMP, ICO and SVG go in, and in Safari HEIC and TIFF too. PNG, JPEG, WebP, AVIF and JPEG XL come out. Nothing is uploaded, and every scrap of metadata, EXIF and GPS included, is left behind.',
     add: 'Add images',
     count: (n: number) => `${n} image${n === 1 ? '' : 's'}`,
     format: 'To',
@@ -178,7 +178,7 @@ const en = {
   images: {
     emptyTitle: 'Drop images here',
     emptyHint:
-      'One image per page, in whatever format it arrives. JPEGs are embedded untouched, so nothing is re-compressed on the way in; anything else becomes a lossless PNG first.',
+      'One image per page, in any format that Convert images takes. JPEGs are embedded untouched, so nothing is re-compressed on the way in; anything else becomes a lossless PNG first.',
     add: 'Add images',
     count: (n: number) => `${n} image${n === 1 ? '' : 's'}`,
     selected: (n: number) => `${n} selected`,
@@ -339,7 +339,7 @@ const id: Strings = {
     convert: { label: 'Konversi gambar', hint: 'PNG, JPEG, WebP, AVIF, JPEG XL' },
     compress: { label: 'Kompres PDF', hint: 'Encode ulang gambar di dalamnya' },
     sign: { label: 'Tanda tangan PDF', hint: 'Bubuhkan tanda tangan ke halaman' },
-    images: { label: 'Gambar ke PDF', hint: 'Gambar apa saja, per halaman' },
+    images: { label: 'Gambar ke PDF', hint: 'Satu gambar per halaman' },
     organize: { label: 'Tata PDF', hint: 'Gabung, susun, putar, pisah' },
     export: { label: 'PDF ke gambar', hint: 'Halaman jadi gambar' },
     protect: { label: 'Kunci PDF', hint: 'Password, setara Acrobat' },
@@ -350,7 +350,7 @@ const id: Strings = {
   convert: {
     emptyTitle: 'Taruh gambar di sini',
     emptyHint:
-      'Yang masuk: PNG, JPEG, WebP, AVIF, JPEG XL, GIF, BMP, TIFF, ICO, HEIC dan SVG. Yang keluar: PNG, JPEG, WebP, AVIF dan JPEG XL. Tidak ada yang diunggah, dan semua metadata, termasuk EXIF dan lokasi GPS, ditinggal.',
+      'Yang masuk: PNG, JPEG, WebP, AVIF, JPEG XL, GIF, BMP, ICO dan SVG, di Safari juga HEIC dan TIFF. Yang keluar: PNG, JPEG, WebP, AVIF dan JPEG XL. Tidak ada yang diunggah, dan semua metadata, termasuk EXIF dan lokasi GPS, ditinggal.',
     add: 'Tambah gambar',
     count: (n: number) => `${n} gambar`,
     format: 'Ke',
@@ -457,7 +457,7 @@ const id: Strings = {
   images: {
     emptyTitle: 'Taruh gambar di sini',
     emptyHint:
-      'Satu gambar per halaman, format apa pun. JPEG ditanam apa adanya, jadi tidak ada yang dikompres ulang; format lain jadi PNG lossless dulu.',
+      'Satu gambar per halaman, format apa pun yang diterima Konversi gambar. JPEG ditanam apa adanya, jadi tidak ada yang dikompres ulang; format lain jadi PNG lossless dulu.',
     add: 'Tambah gambar',
     count: (n: number) => `${n} gambar`,
     selected: (n: number) => `${n} dipilih`,

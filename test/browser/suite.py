@@ -576,6 +576,30 @@ def run():
               f'every picture that failed is named, a line for each reason ({lines})')
         check(current.get_by_role('button', name='Download 2').count() == 1,
               'and the pictures before and after it are there to download')
+
+        print('== pictures that only a browser reads ==')
+        # Chrome's own words for all four are that the source image could not be
+        # decoded. For two of them another browser is the answer.
+        current.get_by_role('button', name='Clear', exact=True).click()
+        current.locator('input[type=file]').set_input_files([
+            {'name': name, 'mimeType': '', 'buffer': start} for name, start in {
+                'photo.heic': b'\0\0\0\x18ftypheic\0\0\0\0mif1heic',
+                'scan.tif': b'II*\0\x08\0\0\0\0\0',
+                'cut.gif': TINY_GIF[:20],
+                'cut.svg': b'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect',
+            }.items()])
+        run.click()
+        told.wait_for(timeout=30000)
+        page.wait_for_timeout(1000)
+        lines = told.inner_text().splitlines()
+        elsewhere = 'open this page there, or save the picture as JPEG or PNG first'
+        damaged = 'it is damaged, cut short, or in a variant this browser does not handle'
+        check(lines == [
+            f'photo.heic: this HEIC could not be opened here. Safari reads HEIC: {elsewhere}',
+            f'scan.tif: this TIFF could not be opened here. Safari reads TIFF: {elsewhere}',
+            f'cut.gif: this GIF could not be read: {damaged}',
+            f'cut.svg: this SVG could not be read: {damaged}',
+        ], f'each says what can be done about it ({lines})')
         # Left loaded on purpose: the compress check clears this tool itself,
         # and its Clear button only exists while something is in it.
 

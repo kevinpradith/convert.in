@@ -1730,6 +1730,38 @@ test('a signature that is only nearly right is not enough', () => {
 })
 
 /**
+ * Two of these are not opened by "a browser": Chrome, Edge and Firefox refuse
+ * them, and somebody sent to the wrong one has lost the way twice.
+ */
+test('a picture that only a browser opens is sent to one that does', async () => {
+  const said = async (start: string) => {
+    const failure = await decodeImage(Buffer.from(start, 'binary')).catch((error: Error) => error)
+    return failure instanceof Error ? failure.message : 'it was decoded'
+  }
+  for (const [name, start] of [
+    ['GIF', 'GIF89a'],
+    ['ICO', '\0\0\x01\0'],
+    ['SVG', '<svg width="8"/>'],
+  ] as const) {
+    assert.equal(
+      await said(start),
+      `${name} can be converted in the browser app but not here: ` +
+        'the only decoder for it is the one a browser has built in',
+    )
+  }
+  for (const [name, start] of [
+    ['TIFF', 'II*\0'],
+    ['HEIC', '\0\0\0 ftypheicheic'],
+  ] as const) {
+    assert.equal(
+      await said(start),
+      `${name} can be converted in the browser app in Safari but not here: ` +
+        'the only decoder for it is the one Safari has built in',
+    )
+  }
+})
+
+/**
  * JPEG has nowhere to put an alpha channel. Without this the transparent parts
  * of a PNG land on whatever was underneath them, which in most drawing tools is
  * black, and the result looks nothing like what the person saw.
