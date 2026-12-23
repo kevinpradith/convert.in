@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { eachFile } from '../core/pile.ts'
 import { humanSize } from '../core/units.ts'
-import { message, newId, readBytes, save, saveAll, useOnce } from './files.ts'
+import { newId, readBytes, save, saveAll, useOnce } from './files.ts'
 import { useT } from './i18n.ts'
 
 /** A finished file, waiting for the Download button. */
@@ -14,6 +15,8 @@ export interface Item {
   id: string
   name: string
   bytes: Uint8Array
+  /** The file as it arrived, for a tool that shows it rather than listing it. */
+  url: string
   /** What the last run made of it, absent when it produced nothing worth saving. */
   result?: Output
   /** What the last run had to say about it, whether or not it produced a file. */
@@ -45,29 +48,35 @@ export function useBatch() {
   async function add(files: File[]): Promise<Item[]> {
     setError(null)
     const loaded: Item[] = []
-    let reading: File | undefined
-    try {
-      for (const file of files) {
-        reading = file
-        loaded.push({ id: newId(), name: file.name, bytes: await readBytes(file) })
-      }
-    } catch (failure) {
-      // A file can go away between being dropped and being read, and in a
-      // folder of forty the name is the only part of that worth reading.
-      const said = message(failure)
-      setError(files.length > 1 && reading ? `${reading.name}: ${said}` : said)
-    }
+    // Reading can fail as well: a file can go away between being dropped and
+    // being read.
+    const failed = await eachFile(
+      files,
+      (file) => file.name,
+      async (file) => {
+        const bytes = await readBytes(file)
+        loaded.push({ id: newId(), name: file.name, bytes, url: URL.createObjectURL(file) })
+      },
+    )
+    setError(failed)
     setItems((previous) => [...previous, ...loaded])
     return loaded
   }
 
   function clear(): void {
+    for (const item of items) URL.revokeObjectURL(item.url)
     setItems([])
     setError(null)
   }
 
   function remove(id: string): void {
-    setItems((previous) => previous.filter((item) => item.id !== id))
+    setItems((previous) =>
+      previous.filter((item) => {
+        if (item.id !== id) return true
+        URL.revokeObjectURL(item.url)
+        return false
+      }),
+    )
   }
 
   /**
@@ -84,46 +93,41 @@ export function useBatch() {
    * are single-threaded here anyway, and one at a time is what lets the count
    * in the button mean something.
    *
-   * Whatever finished before a failure is kept. A folder of forty where the
-   * thirty-first is corrupt should still hand over the thirty that worked.
+   * `chosen` is for a tool that lets some of what is loaded be picked out. The
+   * rest keep whatever they had.
    */
   async function run(
     work: (item: Item) => Promise<{ result?: Output; note?: string }>,
     label: string,
+    chosen: Item[] = items,
   ): Promise<void> {
-    if (items.length === 0) return
+    if (chosen.length === 0) return
     await once(async () => {
       setError(null)
-      const done: Record<string, { result?: Output; note?: string }> = {}
-      // Named so a failure can say which file it came from. In a folder of
-      // forty, "this PDF is damaged past the point where it can be read" with
-      // no name attached leaves somebody opening files one at a time to find
-      // out which one it meant.
-      let reached: Item | undefined
-      try {
-        for (const [index, item] of items.entries()) {
-          reached = item
-          setBusy(items.length === 1 ? label : t.progress(index + 1, items.length))
-          done[item.id] = await work(item)
-        }
-      } catch (failure) {
-        const said = message(failure)
-        setError(items.length > 1 && reached ? `${reached.name}: ${said}` : said)
-      } finally {
-        setItems((previous) =>
-          previous.map((item) => {
-            const outcome = done[item.id]
-            if (outcome === undefined) return item
-            // Built from the file rather than merged over the old answer. A run
-            // that produces only a note for a file that produced a result last
-            // time has to clear that result, or Download quietly hands back the
-            // bytes from the settings before last.
-            const { result: _old, note: _said, ...base } = item
-            return { ...base, ...outcome }
-          }),
-        )
-        setBusy(null)
-      }
+      // Every chosen file starts with nothing, so one that fails has no answer
+      // rather than its old one. Left in place, that would have Download quietly
+      // hand back the bytes from the settings before last.
+      const done = new Map<string, { result?: Output; note?: string }>(
+        chosen.map((item) => [item.id, {}]),
+      )
+      const failed = await eachFile(
+        chosen,
+        (item) => item.name,
+        async (item, index) => {
+          setBusy(chosen.length === 1 ? label : t.progress(index + 1, chosen.length))
+          done.set(item.id, await work(item))
+        },
+      )
+      setItems((previous) =>
+        previous.map((item) => {
+          const outcome = done.get(item.id)
+          if (outcome === undefined) return item
+          const { result: _old, note: _said, ...base } = item
+          return { ...base, ...outcome }
+        }),
+      )
+      setError(failed)
+      setBusy(null)
     })
   }
 

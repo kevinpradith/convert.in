@@ -13,6 +13,7 @@ Usage:
 """
 
 import io
+import os
 import pathlib
 import shutil
 import struct
@@ -48,6 +49,34 @@ def run(*args, stdin='', expect=0):
         print('  ---- unexpected exit', done.returncode, 'from', ' '.join(str(a) for a in args))
         print('  ---- ' + said.strip()[:400].replace('\n', '\n  ---- '))
     return done.returncode, said
+
+
+def interrupted(*args):
+    """Run the CLI in a terminal and press Ctrl-C at every question it asks."""
+    import pty
+    import signal
+
+    child, terminal = pty.fork()
+    if child == 0:
+        os.chdir(ROOT)
+        os.execvp(CLI[0], CLI + [str(a) for a in args])
+    signal.alarm(60)
+    said = b''
+    pressed = 0
+    while True:
+        try:
+            chunk = os.read(terminal, 4096)
+        except OSError:  # Linux says so when the other end is gone
+            break
+        if not chunk:
+            break
+        said += chunk
+        if said.count(b'Password: ') > pressed:
+            os.write(terminal, b'\x03')
+            pressed += 1
+    signal.alarm(0)
+    _, status = os.waitpid(child, 0)
+    return os.waitstatus_to_exitcode(status), said.decode(errors='replace')
 
 
 def png(width, height, grey=90):
@@ -337,6 +366,50 @@ def smoke(work):
     code, said = run('convert', work / 'a.png', nested / 'a.png', '--to', 'webp',
                      '-o', work / 'out', expect=1)
     check(code == 1 and 'twice' in said, 'two inputs that would collide stop before writing')
+
+    print()
+    print('== one bad file in a pile ==')
+    # A folder of forty where the third is damaged still holds thirty-nine good
+    # ones. The run used to stop at the third, name no file, and leave the rest
+    # undone.
+    pile = work / 'pile'
+    pile.mkdir()
+    for name in ['one.png', 'three.png']:
+        (pile / name).write_bytes(png(40, 30))
+    (pile / 'two.png').write_bytes(b'this is not a picture at all\n')
+    pictures = [pile / 'one.png', pile / 'two.png', pile / 'three.png']
+    code, said = run('convert', *pictures, '--to', 'jpeg', '-o', pile / 'jpegs', expect=1)
+    made = sorted(p.name for p in (pile / 'jpegs').iterdir())
+    check(made == ['one.jpg', 'three.jpg'], f'the pictures around it are converted ({made})')
+    check(code == 1, 'the exit code says that one was not')
+    check(f"{pile / 'two.png'}: this file is not an image" in said, 'and so does a line with its name')
+
+    # Three outputs that hold every file or none: a page or a chapter missing
+    # from the middle is not something anybody would notice.
+    code, said = run('images', *pictures, '-o', pile / 'album.pdf', expect=1)
+    check(code == 1 and 'two.png: ' in said and 'one.png' not in said,
+          'images names the picture it could not read')
+    check(not (pile / 'album.pdf').exists(), 'and writes no document without it')
+
+    (pile / 'broken.pdf').write_bytes(b'this is not a PDF at all\n')
+    documents = [source, work / 'locked.pdf', pile / 'broken.pdf', source]
+    code, said = run('merge', *documents, '-o', pile / 'joined.pdf', expect=1)
+    check('locked.pdf: this PDF is password protected' in said and 'broken.pdf: this file' in said,
+          'merge names every document it could not open, not only the first')
+    check(not (pile / 'joined.pdf').exists(), 'and writes nothing either')
+
+    code, said = run('info', *documents, expect=1)
+    check(code == 1 and said.count('3 pages') == 2, 'info goes on to the documents after it')
+
+    if sys.platform != 'win32':
+        # Ctrl-C at the password is about the whole run. It is not one file
+        # failing, which would only have the next locked file ask again.
+        shutil.copy(work / 'locked.pdf', pile / 'also-locked.pdf')
+        code, said = interrupted('unlock', work / 'locked.pdf', pile / 'also-locked.pdf',
+                                 '-o', pile / 'open')
+        check(code == 130 and said.count('Password: ') == 1,
+              f'Ctrl-C at the password ends the run ({code}, asked {said.count("Password: ")}x)')
+        check(list((pile / 'open').iterdir()) == [], 'with nothing written')
 
     print()
     print('== a file that is not what it says ==')

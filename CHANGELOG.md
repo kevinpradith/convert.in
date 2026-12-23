@@ -20,6 +20,16 @@ still change between minor versions.
   a download name past 200 characters, were cut by length alone. An emoji is two
   units long, so a cut could keep half of one and print a replacement mark. A
   cut name can no longer end in a space or a dot either, which Windows drops.
+- **One bad file costs only itself.** A pile stopped at the first file that could
+  not be read. Everything behind it was left undone, Convert in the browser threw
+  the finished ones away as well, and on the command line nothing said which file
+  it was about. Every file gets its turn now, and each one that failed is named
+  with its reason. `images` and `merge` still write one whole document or none,
+  and name every file they could not use.
+- **Convert works after a picked image is removed.** The button went on counting
+  the removed image and did nothing when pressed.
+- **Ctrl-C at a password question ends the run.** With several locked files it
+  has to, now that one failure no longer stops the rest.
 
 ### Security
 

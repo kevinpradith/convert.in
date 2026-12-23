@@ -21,6 +21,7 @@ import {
   sniff,
   type ImageFormat,
 } from './core/images.ts'
+import { eachFile } from './core/pile.ts'
 import { compressPdf, compressToFit } from './core/pdf-compress.ts'
 import { signPdf } from './core/pdf-sign.ts'
 import {
@@ -149,6 +150,18 @@ function ordered(files: string[], mode: string): string[] {
 }
 const beside = (input: string, name: string) => join(dirname(input), name)
 const read = (path: string) => readFile(path).then((buffer) => new Uint8Array(buffer))
+
+/**
+ * One file after another. What could not be done is said at the end, where it is
+ * still on the screen after forty lines of what could.
+ */
+async function inTurn(
+  files: string[],
+  work: (file: string, index: number) => Promise<void>,
+): Promise<void> {
+  const failed = await eachFile(files, (file) => file, work)
+  if (failed !== null) fail(failed)
+}
 
 /* -------------------------------------------------------------- outputs --- */
 
@@ -405,11 +418,11 @@ async function main(): Promise<void> {
       }
       targets.push(target)
     }
-    for (const [index, input] of inputs.entries()) {
+    await inTurn(inputs, async (input, index) => {
       const produced = await work(await read(input), input)
       // null means the command decided this file needed nothing doing, and has
       // already said why.
-      if (produced === null) continue
+      if (produced === null) return
       const target = targets[index]!
       await writeFile(
         target,
@@ -422,7 +435,7 @@ async function main(): Promise<void> {
       // handed a decrypted document to every account on the machine.
       if (produced.mode !== undefined) await chmod(target, produced.mode)
       console.log(`✓ ${target}  ${dim(`${produced.detail} · ${humanSize(produced.bytes.length)}`)}`)
-    }
+    })
   }
 
   switch (command) {
@@ -654,6 +667,7 @@ async function main(): Promise<void> {
         marginPt: number(values.margin ?? '0', 'margin'),
         ...(values.dpi === undefined ? {} : { dpi: number(values.dpi, 'dpi') }),
         decode: decodeImage,
+        names: files,
       })
       await writeFile(out, pdf)
       return report(out, plural(files.length, 'page'))
@@ -667,8 +681,8 @@ async function main(): Promise<void> {
         force,
       )
       const sources = await Promise.all(files.map(read))
+      const pdf = await mergePdfs(sources, files)
       await warnFormLoss(sources)
-      const pdf = await mergePdfs(sources)
       await writeFile(out, pdf)
       return report(
         out,
@@ -950,8 +964,7 @@ async function main(): Promise<void> {
     }
 
     case 'info': {
-      const files = requireInputs(rest, 'PDFs')
-      for (const input of files) {
+      return inTurn(requireInputs(rest, 'PDFs'), async (input) => {
         const file = await read(input)
         const { size } = await stat(input)
         const security = await describeSecurity(file)
@@ -967,7 +980,7 @@ async function main(): Promise<void> {
           const shape = partial === null ? 'encrypted, needs a password' : 'encrypted in part only'
           console.log(`${tame(input)}  ${dim(`${humanSize(size)} · ${shape}`)}`)
           if (partial !== null) warn(partial)
-          continue
+          return
         }
         if (partial !== null) warn(`${basename(input)}: ${partial}`)
 
@@ -995,8 +1008,7 @@ async function main(): Promise<void> {
         if (meta.xmp > 0)
           console.log(`  ${'XMP'.padEnd(16)} ${dim(`${humanSize(meta.xmp)} of XML`)}`)
         if (meta.any) console.log(dim('  Run "convert.in clean" to take all of that out.'))
-      }
-      return
+      })
     }
 
     default: {

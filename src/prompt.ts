@@ -35,10 +35,12 @@ export function askSecret(question: string): Promise<string> {
       process.stdout.write('\n')
       resolve(answer)
     })
+    // Ctrl-C ends the run, as it would anywhere else. Refusing instead would
+    // count as one file failing, and the next locked file would ask again.
     rl.on('SIGINT', () => {
       rl.close()
       process.stdout.write('\n')
-      reject(new Error('cancelled'))
+      process.exit(130)
     })
   })
 }

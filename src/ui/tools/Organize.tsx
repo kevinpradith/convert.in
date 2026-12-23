@@ -7,6 +7,7 @@ import {
   type Paper,
 } from '../../core/pdf-pages.ts'
 import { closeDoc, loadDoc, renderThumbnail } from '../../core/pdf-to-images.ts'
+import { eachFile } from '../../core/pile.ts'
 import { FilePicker } from '../Dropzone.tsx'
 import { PageGrid, reorder, type Tile } from '../PageGrid.tsx'
 import { RangeSelect } from '../RangeSelect.tsx'
@@ -74,8 +75,10 @@ export function Organize() {
   async function add(files: File[]) {
     setError(null)
     setBusy(t.organize.reading)
-    try {
-      for (const file of files) {
+    const failed = await eachFile(
+      files,
+      (file) => file.name,
+      async (file) => {
         const source: Source = { id: newId(), name: file.name, bytes: await readBytes(file) }
         if (await hasFormFields(source.bytes)) setForms(true)
         const doc = await loadDoc(source.bytes)
@@ -99,12 +102,10 @@ export function Organize() {
         } finally {
           await closeDoc(doc)
         }
-      }
-    } catch (failure) {
-      setError(message(failure))
-    } finally {
-      setBusy(null)
-    }
+      },
+    )
+    setError(failed)
+    setBusy(null)
   }
 
   function toggle(id: string) {
