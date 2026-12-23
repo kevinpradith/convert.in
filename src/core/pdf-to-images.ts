@@ -5,7 +5,7 @@ import {
   type PDFPageProxy,
 } from 'pdfjs-dist'
 import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { checkSize } from './images-browser.ts'
+import { canvasToBlob, checkSize } from './canvas.ts'
 import { fetchPart, PartMissing } from './parts.ts'
 
 /*
@@ -115,20 +115,6 @@ export async function renderPage(
   await page.render({ canvas, viewport }).promise
   checkFonts(page)
   return canvas
-}
-
-export function canvasToBlob(
-  canvas: HTMLCanvasElement,
-  type: string,
-  quality?: number,
-): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error('canvas could not be encoded'))),
-      type,
-      quality,
-    )
-  })
 }
 
 /** Rasterise a PDF to one image per page. */

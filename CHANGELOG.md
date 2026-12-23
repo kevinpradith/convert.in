@@ -75,6 +75,20 @@ still change between minor versions.
 - **No space in front of a name.** A file called ". notes.pdf" was offered as
   " notes.pdf": the dot that hides a file was taken off, the space behind it
   stayed.
+- **A transparent picture keeps every value.** In the browser the pixels of a
+  picture go over a canvas, which holds a colour multiplied by how solid it is.
+  What was half clear came back a little different, and what was nearly clear
+  very different, although a PNG is promised to be lossless. A picture with
+  transparency is read by the codec that ships with the page now, the one that
+  the command line uses.
+- **A browser that hides what a page draws is not taken at its word.** Firefox
+  with its strictest guard against tracking, `privacy.resistFingerprinting`,
+  hands out noise in place of a drawing. Converted pictures, pages saved as
+  images and redacted pages came out as coloured stripes, and nothing said why.
+  PNG, JPEG, WebP, AVIF and JPEG XL convert there now, exactly. Everything else
+  says what the browser does and how to allow this site to look, and Organize
+  goes on without its previews. The guards of other browsers alter single bits,
+  which no longer get into those five formats either.
 
 ### Security
 

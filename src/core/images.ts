@@ -458,7 +458,7 @@ function parseColour(colour: string): [number, number, number] {
   ]
 }
 
-function hasTransparency(pixels: Pixels): boolean {
+export function hasTransparency(pixels: Pixels): boolean {
   for (let at = 3; at < pixels.data.length; at += 4) if (pixels.data[at]! < 255) return true
   return false
 }
