@@ -1,5 +1,6 @@
 import { PDFDict, PDFName, PDFRawStream } from '@cantoo/pdf-lib'
 import { decodeWithCodec, encodeImage, resize, type Pixels } from './images.ts'
+import { PartMissing } from './parts.ts'
 import { openPdf } from './pdf-security.ts'
 
 /**
@@ -126,7 +127,10 @@ export async function compressPdf(
     let pixels: Pixels
     try {
       pixels = await decodeWithCodec(original, 'jpeg')
-    } catch {
+    } catch (failure) {
+      // Nothing has been tried yet when the decoder itself is what is missing,
+      // and "already as small as it gets" would be an answer to that.
+      if (failure instanceof PartMissing) throw failure
       // A JPEG this cannot read is one to leave exactly as it is.
       skipped++
       continue

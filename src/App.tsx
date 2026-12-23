@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react'
+import { part } from './core/parts.ts'
 import { Boundary } from './ui/Boundary.tsx'
 import { CloudBehind, CloudFooter, CloudFront, CloudOverTop, Hero } from './ui/Landing.tsx'
 import { Sidebar, ShellContext, TOOL_IDS, type ToolId } from './ui/Sidebar.tsx'
@@ -13,21 +14,36 @@ import { Button, cx } from './ui/kit.tsx'
   work nobody has asked for yet. Each of these arrives on the click that needs
   it and stays loaded afterwards.
 */
-const TOOL_VIEWS: Record<ToolId, ReturnType<typeof lazy>> = {
-  convert: lazy(() => import('./ui/tools/Convert.tsx').then((m) => ({ default: m.Convert }))),
-  compress: lazy(() => import('./ui/tools/Compress.tsx').then((m) => ({ default: m.Compress }))),
-  images: lazy(() =>
-    import('./ui/tools/ImagesToPdf.tsx').then((m) => ({ default: m.ImagesToPdf })),
-  ),
-  organize: lazy(() => import('./ui/tools/Organize.tsx').then((m) => ({ default: m.Organize }))),
-  stamp: lazy(() => import('./ui/tools/Stamp.tsx').then((m) => ({ default: m.Stamp }))),
-  sign: lazy(() => import('./ui/tools/Sign.tsx').then((m) => ({ default: m.Sign }))),
-  protect: lazy(() => import('./ui/tools/Protect.tsx').then((m) => ({ default: m.Protect }))),
-  clean: lazy(() => import('./ui/tools/Clean.tsx').then((m) => ({ default: m.Clean }))),
-  redact: lazy(() => import('./ui/tools/Redact.tsx').then((m) => ({ default: m.Redact }))),
-  export: lazy(() =>
-    import('./ui/tools/PdfToImages.tsx').then((m) => ({ default: m.PdfToImages })),
-  ),
+const TOOLS: Record<ToolId, () => Promise<ComponentType>> = {
+  convert: async () => (await import('./ui/tools/Convert.tsx')).Convert,
+  compress: async () => (await import('./ui/tools/Compress.tsx')).Compress,
+  images: async () => (await import('./ui/tools/ImagesToPdf.tsx')).ImagesToPdf,
+  organize: async () => (await import('./ui/tools/Organize.tsx')).Organize,
+  stamp: async () => (await import('./ui/tools/Stamp.tsx')).Stamp,
+  sign: async () => (await import('./ui/tools/Sign.tsx')).Sign,
+  protect: async () => (await import('./ui/tools/Protect.tsx')).Protect,
+  clean: async () => (await import('./ui/tools/Clean.tsx')).Clean,
+  redact: async () => (await import('./ui/tools/Redact.tsx')).Redact,
+  export: async () => (await import('./ui/tools/PdfToImages.tsx')).PdfToImages,
+}
+
+const view = (id: ToolId) => lazy(async () => ({ default: await part(TOOLS[id]) }))
+
+/**
+ * One tool, behind a boundary of its own rather than one around the lot: a tool
+ * that breaks should not take the files loaded into the others down with it.
+ */
+function Tool({ id, lang }: { id: ToolId; lang: Lang }) {
+  // lazy() keeps a failed import as firmly as a good one, so trying again takes
+  // a new one.
+  const [View, setView] = useState(() => view(id))
+  return (
+    <Boundary lang={lang} onRetry={() => setView(view(id))}>
+      <Suspense fallback={<Loading />}>
+        <View />
+      </Suspense>
+    </Boundary>
+  )
 }
 
 /** Holds the pane's height while a tool's chunk is on the way, so the window
@@ -105,20 +121,12 @@ export default function App() {
                 // unmounted, so a tool keeps the files loaded into it while the
                 // sidebar wanders off to another one and back.
                 if (id !== active && !opened.has(id)) return null
-                const View = TOOL_VIEWS[id]
                 return (
                   <div
                     key={id}
                     className={cx(id === active ? 'flex min-h-0 flex-1 flex-col' : 'hidden')}
                   >
-                    {/* One boundary each, not one around the lot: a tool that
-                        breaks should not take the other four's loaded files
-                        down with it. */}
-                    <Boundary lang={lang}>
-                      <Suspense fallback={<Loading />}>
-                        <View />
-                      </Suspense>
-                    </Boundary>
+                    <Tool id={id} lang={lang} />
                   </div>
                 )
               })}

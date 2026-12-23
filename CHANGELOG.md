@@ -47,6 +47,15 @@ still change between minor versions.
   paragraph. The tests type all of them into a shell now.
 - **A link to `bin/convert.in.mjs` runs.** `docs/cli.md` describes one, and in a
   fresh clone the file was not marked as a program.
+- **A part of the page that does not arrive is not blamed on the file.** Tools,
+  codecs and the PDF renderer are fetched when they are first needed. Without a
+  connection by then, Convert said the encoder had given up on the image, AVIF
+  and JPEG XL could wait for ever, Compress called every picture small enough
+  already, and a scan could come out blank or a page without its Chinese, Japanese
+  or Korean text, with nothing said. Each of them says now that a part could not
+  be loaded, and once the connection is back a second try works. A script that
+  failed is the exception in older browsers, Chrome 154 among them: they ask for
+  it again only after a reload, which the message names as well.
 
 ### Security
 
