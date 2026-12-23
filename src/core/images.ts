@@ -10,6 +10,7 @@
  * They are loaded on demand. The AVIF encoder alone is 3.5 MB, and nobody
  * should pay for it to convert a PNG to a JPEG.
  */
+import { part, PartMissing } from './parts.ts'
 
 /**
  * Raw pixels, RGBA, eight bits a channel. Structurally a browser ImageData,
@@ -143,6 +144,7 @@ export async function decodeWithCodec(bytes: Uint8Array, format: ImageFormat): P
   try {
     return await runCodec(bytes, format)
   } catch (failure) {
+    if (failure instanceof PartMissing) throw failure
     throw unreadable(format, failure)
   }
 }
@@ -167,6 +169,9 @@ const notices: string[] = []
 /** Codec modules already told where to put their own printing. */
 const hushed = new WeakSet<object>()
 
+/** The ones of them that have come up. */
+const running = new WeakSet<object>()
+
 interface Emscripten {
   init: (options: unknown) => Promise<unknown>
 }
@@ -179,7 +184,65 @@ async function hush(module: Emscripten): Promise<void> {
   const collect = (line: string) => {
     notices.push(line)
   }
-  await module.init({ print: collect, printErr: collect })
+  await new Promise<unknown>((resolve, reject) => {
+    module
+      .init({
+        print: collect,
+        printErr: collect,
+        onRuntimeInitialized: () => running.add(module),
+        // The AVIF and JPEG XL encoders start a thread per core and wait for
+        // all of them. They listen for one that cannot be fetched only after it
+        // has said so, and then wait for good. This is called while they set
+        // out, with the threads made and none of them heard from yet.
+        monitorRunDependencies(this: { PThread?: { unusedWorkers: Worker[] } }) {
+          for (const thread of this.PThread?.unusedWorkers ?? []) {
+            thread.addEventListener('error', reject)
+          }
+        },
+      })
+      .then(resolve, reject)
+  })
+}
+
+/**
+ * Fetch one of the Emscripten codecs, start it and put it to work.
+ *
+ * Half of the wrappers do not hand back the start they made, so whether the
+ * codec ever came up is asked afterwards. One that did not has never looked at
+ * the picture, and the next file gets to start it again.
+ */
+async function withCodec<T extends Emscripten, R>(
+  load: () => Promise<T>,
+  work: (codec: T) => Promise<R>,
+): Promise<R> {
+  const codec = await part(load)
+  try {
+    await hush(codec)
+    return await work(codec)
+  } catch (failure) {
+    if (running.has(codec)) throw failure
+    hushed.delete(codec)
+    throw new PartMissing(failure)
+  }
+}
+
+/**
+ * The two PNG codecs come from Rust and print nothing. Their wrappers remember
+ * a start that failed and never make another, so each is started from the
+ * module underneath, which does; the wrapper then finds it running.
+ */
+function pngCodec<T>(load: () => Promise<T>): Promise<T> {
+  return part(async () => {
+    await (await import('@jsquash/png/codec/pkg/squoosh_png.js')).default()
+    return load()
+  })
+}
+
+function oxipngCodec() {
+  return part(async () => {
+    await (await import('@jsquash/oxipng/codec/pkg/squoosh_oxipng.js')).default()
+    return import('@jsquash/oxipng/optimise.js')
+  })
 }
 
 /**
@@ -220,35 +283,33 @@ async function runCodec(bytes: Uint8Array, format: ImageFormat): Promise<Pixels>
   const data = buffer(bytes)
   switch (format) {
     case 'png': {
-      // The only one built with wasm-bindgen rather than Emscripten, so it has
-      // no printing of its own to redirect.
-      const png = await import('@jsquash/png/decode.js')
+      const png = await pngCodec(() => import('@jsquash/png/decode.js'))
       return decoded(await png.default(data))
     }
-    case 'jpeg': {
-      const jpeg = await import('@jsquash/jpeg/decode.js')
-      await hush(jpeg)
-      // The option name reads backwards. It means "act on the EXIF orientation
-      // tag", so a photo taken sideways comes out of here the way up it is
-      // meant to be seen. Left off, a phone photo converts rotated: the tag
-      // lives in the JPEG and every format this writes to drops it.
-      return decoded(await jpeg.default(data, { preserveOrientation: true }))
-    }
-    case 'webp': {
-      const webp = await import('@jsquash/webp/decode.js')
-      await hush(webp)
-      return decoded(await webp.default(data))
-    }
-    case 'avif': {
-      const avif = await import('@jsquash/avif/decode.js')
-      await hush(avif)
-      return decoded(await avif.default(data))
-    }
-    case 'jxl': {
-      const jxl = await import('@jsquash/jxl/decode.js')
-      await hush(jxl)
-      return decoded(await jxl.default(data))
-    }
+    case 'jpeg':
+      return withCodec(
+        () => import('@jsquash/jpeg/decode.js'),
+        // The option name reads backwards. It means "act on the EXIF orientation
+        // tag", so a photo taken sideways comes out of here the way up it is
+        // meant to be seen. Left off, a phone photo converts rotated: the tag
+        // lives in the JPEG and every format this writes to drops it.
+        async (jpeg) => decoded(await jpeg.default(data, { preserveOrientation: true })),
+      )
+    case 'webp':
+      return withCodec(
+        () => import('@jsquash/webp/decode.js'),
+        async (webp) => decoded(await webp.default(data)),
+      )
+    case 'avif':
+      return withCodec(
+        () => import('@jsquash/avif/decode.js'),
+        async (avif) => decoded(await avif.default(data)),
+      )
+    case 'jxl':
+      return withCodec(
+        () => import('@jsquash/jxl/decode.js'),
+        async (jxl) => decoded(await jxl.default(data)),
+      )
   }
 }
 
@@ -589,6 +650,7 @@ export async function encodeImage(
   try {
     return await runEncoder(source, format, quality, lossless)
   } catch (failure) {
+    if (failure instanceof PartMissing) throw failure
     // Same story as decoding: whatever the WebAssembly says on the way out is
     // not addressed to anyone.
     throw new Error(
@@ -604,49 +666,46 @@ async function runEncoder(
   quality: number,
   lossless: boolean,
 ): Promise<Uint8Array> {
+  const image = asImageData(source)
   switch (format) {
     case 'png': {
-      const encode = (await import('@jsquash/png/encode.js')).default
-      const optimise = (await import('@jsquash/oxipng/optimise.js')).default
+      const png = await pngCodec(() => import('@jsquash/png/encode.js'))
+      const oxipng = await oxipngCodec()
       // The Rust PNG encoder writes a correct file and makes no attempt to make
       // it small; Oxipng re-chooses the filters and reruns deflate, which on
       // flat graphics is routinely an order of magnitude. Level 2 is its own
       // default and the point where the curve flattens.
-      return new Uint8Array(await optimise(await encode(asImageData(source)), { level: 2 }))
+      return new Uint8Array(await oxipng.default(await png.default(image), { level: 2 }))
     }
-    case 'jpeg': {
-      const jpeg = await import('@jsquash/jpeg/encode.js')
-      await hush(jpeg)
-      // MozJPEG's own defaults otherwise: progressive, optimised Huffman
-      // tables, and the quantisation table tuned on MS-SSIM rather than the
-      // one from 1992.
-      return new Uint8Array(await jpeg.default(asImageData(source), { quality }))
-    }
-    case 'webp': {
-      const webp = await import('@jsquash/webp/encode.js')
-      await hush(webp)
-      // In lossless mode libwebp reads `quality` as how hard to try rather than
-      // how much to throw away, so it is pinned high instead of passed through.
-      return new Uint8Array(
-        await webp.default(
-          asImageData(source),
-          lossless ? { lossless: 1, quality: 90 } : { quality },
-        ),
+    case 'jpeg':
+      return withCodec(
+        () => import('@jsquash/jpeg/encode.js'),
+        // MozJPEG's own defaults otherwise: progressive, optimised Huffman
+        // tables, and the quantisation table tuned on MS-SSIM rather than the
+        // one from 1992.
+        async (jpeg) => new Uint8Array(await jpeg.default(image, { quality })),
       )
-    }
-    case 'avif': {
-      const avif = await import('@jsquash/avif/encode.js')
-      await hush(avif)
-      return new Uint8Array(
-        await avif.default(asImageData(source), lossless ? { lossless: true } : { quality }),
+    case 'webp':
+      return withCodec(
+        () => import('@jsquash/webp/encode.js'),
+        // In lossless mode libwebp reads `quality` as how hard to try rather than
+        // how much to throw away, so it is pinned high instead of passed through.
+        async (webp) =>
+          new Uint8Array(
+            await webp.default(image, lossless ? { lossless: 1, quality: 90 } : { quality }),
+          ),
       )
-    }
-    case 'jxl': {
-      const jxl = await import('@jsquash/jxl/encode.js')
-      await hush(jxl)
-      return new Uint8Array(
-        await jxl.default(asImageData(source), lossless ? { lossless: true } : { quality }),
+    case 'avif':
+      return withCodec(
+        () => import('@jsquash/avif/encode.js'),
+        async (avif) =>
+          new Uint8Array(await avif.default(image, lossless ? { lossless: true } : { quality })),
       )
-    }
+    case 'jxl':
+      return withCodec(
+        () => import('@jsquash/jxl/encode.js'),
+        async (jxl) =>
+          new Uint8Array(await jxl.default(image, lossless ? { lossless: true } : { quality })),
+      )
   }
 }

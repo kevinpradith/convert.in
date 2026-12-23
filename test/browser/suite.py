@@ -23,7 +23,7 @@ import sys
 import threading
 import zlib
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError, sync_playwright
 from pypdf import PdfReader, PdfWriter
 from pypdf._encryption import PasswordType
 
@@ -290,6 +290,113 @@ def main():
     for failure in bad:
         print('   FAILED:', failure)
     sys.exit(1 if bad else 0)
+
+
+def lost_parts(browser):
+    """Everything behind the first screen is fetched when it is first needed, so
+    a connection that drops meets somebody with a file in hand. The file is not
+    to blame then, nothing may wait for ever or come out blank, and once the
+    connection is back, trying again has to be enough.
+
+    Each part gets a page of its own, where nothing has been fetched yet.
+    """
+    def opened(tool):
+        page = browser.new_page()
+        page.goto(BASE, wait_until='networkidle')
+        page.get_by_role('button', name=tool).click()
+        return page, page.locator('main > div:not(.hidden)')
+
+    def said(place):
+        try:
+            place.wait_for(timeout=20000)
+        except TimeoutError:
+            return ''
+        return place.inner_text()
+
+    # The HTML standard has a browser ask again for a script that did not
+    # arrive. Chrome 158 does; Chrome 154 remembered the failure until the page
+    # was reloaded, which is why the message names both ways out.
+    page = browser.new_page()
+    page.goto(BASE)
+    page.route('**/lost.js', lambda route: route.fulfill(content_type='text/javascript'))
+    # The route added last is asked first.
+    page.route('**/lost.js', lambda route: route.abort(), times=1)
+    asks_again = page.evaluate("""() => {
+      const get = () => import('/lost.js').then(() => true, () => false)
+      return get().then(get)
+    }""")
+    page.close()
+
+    lost = 'a part of convert.in could not be loaded'
+    for name, file, part, target in (
+        ('Convert images', 'grey.png', 'assets/encode-*.js', 'webp'),
+        # The JPEG encoder does not say that it failed to start.
+        ('Convert images', 'grey.png', 'assets/*.wasm', 'jpeg'),
+        # The PNG one says it, and never starts again.
+        ('Convert images', 'grey.png', 'assets/*.wasm', 'png'),
+        # These two wait for their threads, however long that takes.
+        ('Convert images', 'grey.png', 'assets/*.worker-*', 'avif'),
+        ('Convert images', 'grey.png', 'assets/*.worker-*', 'jxl'),
+        # Not to be taken for a picture that is as small as it gets.
+        ('Compress PDF', 'scan.pdf', 'assets/mozjpeg_dec-*', None),
+        # pdf.js asks for its worker once in the life of a page,
+        ('PDF to images', 'plain.pdf', 'assets/pdf.worker*', None),
+        # and leaves out what it has no decoder or character map for.
+        ('PDF to images', 'plain.pdf', 'pdfjs/wasm/*', None),
+        ('PDF to images', 'cjk.pdf', 'pdfjs/cmaps/*', None),
+    ):
+        page, current = opened(name)
+        files = current.locator('input[type=file]')
+        files.wait_for(state='attached')
+        alert = current.get_by_role('alert').first
+        clear = current.get_by_role('button', name='Clear', exact=True)
+        run = current.get_by_role('button', name=re.compile(r'^(Convert \d|Compress$)'))
+        result = current.get_by_role('button', name=re.compile('^Download'))
+
+        def attempt():
+            if clear.count():
+                clear.click()
+            files.set_input_files(str(FIXTURES / file))
+            if target:
+                current.get_by_role('combobox', name='To').select_option(target)
+            if name == 'PDF to images':
+                return current.locator('img').first
+            run.click(timeout=20000)
+            return result
+
+        page.route(f'**/{part}', lambda route: route.abort())
+        attempt()
+        told = said(alert)
+        check(lost in told,
+              f'{name}{f" to {target}" if target else ""} without {part} says so ({told[:60]!r})')
+        page.unroute(f'**/{part}')
+        try:
+            there = attempt()
+            if asks_again or not part.endswith('.js'):
+                there.wait_for(timeout=20000)
+                check(True, 'and works at the second try')
+            else:
+                check(lost in said(alert), 'and says so again, in a browser that asks only once')
+        except TimeoutError:
+            check(False, f'and works at the second try ({said(alert)[:60]!r})')
+        page.close()
+
+    page = browser.new_page()
+    page.goto(BASE, wait_until='networkidle')
+    page.route('**/assets/Clean-*', lambda route: route.abort())
+    page.get_by_role('button', name='Clean PDF').click()
+    current = page.locator('main > div:not(.hidden)')
+    title = current.get_by_role('heading')
+    check(said(title) == 'This tool could not be loaded',
+          f'a tool that did not arrive says so ({said(title)!r})')
+    page.unroute('**/assets/Clean-*')
+    current.get_by_role('button', name='Try again').click()
+    if asks_again:
+        check(said(current.get_by_text('Drop PDFs here')) != '', 'and opens at the second try')
+    else:
+        check(said(title) == 'This tool could not be loaded',
+              'and says so again, in a browser that asks only once')
+    page.close()
 
 
 def run():
@@ -1111,6 +1218,9 @@ def run():
         check(len(reader.pages) == 3, f'the pages survived ({len(reader.pages)})')
         blank = PdfReader(io.BytesIO((FIXTURES / 'plain.pdf').read_bytes()))
         check(not blank.is_encrypted, 'the source on disk was not touched')
+
+        print('== a part of the page that does not arrive ==')
+        lost_parts(browser)
 
         print('== the session as a whole ==')
         check(not offsite, f'nothing left the origin ({offsite[:3]})')
