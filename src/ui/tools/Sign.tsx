@@ -1,26 +1,15 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { canvasToBlob } from '../../core/canvas.ts'
+import { canvasToBytes } from '../../core/canvas.ts'
 import { signPdf } from '../../core/pdf-sign.ts'
 import { CORNERS, type Corner } from '../../core/pdf-stamp.ts'
 import { pageCount } from '../../core/pdf-pages.ts'
-import { humanSize } from '../../core/units.ts'
-import { FileList, useBatch, useForgetOnChange } from '../batch.tsx'
+import { Actions, BatchWorkspace, FileList, pdfOf, useBatch, useForgetOnChange } from '../batch.tsx'
 import { FilePicker } from '../Dropzone.tsx'
-import { Spacer, Workspace } from '../Workspace.tsx'
-import {
-  Button,
-  DownloadIcon,
-  Field,
-  PlusIcon,
-  Segmented,
-  Select,
-  SignIcon,
-  Slider,
-} from '../kit.tsx'
+import { Spacer } from '../Workspace.tsx'
+import { Button, Field, Notice, PlusIcon, Segmented, Select, Slider } from '../kit.tsx'
 import { useT } from '../i18n.ts'
-import { message, readBytes, stem, toBlob } from '../files.ts'
+import { message, readBytes, toBlob } from '../files.ts'
 
-const ACCEPT = '.pdf'
 const SIGNATURE_ACCEPT = '.png,.jpg,.jpeg'
 
 /**
@@ -126,18 +115,16 @@ export function Sign() {
     batch.forget()
   }
 
-  function useImage(files: File[]) {
-    const file = files[0]
+  async function upload([file]: File[]) {
     if (!file) return
     batch.setError(null)
-    void (async () => {
-      try {
-        if (uploaded) URL.revokeObjectURL(uploaded.url)
-        setUploaded({ bytes: await readBytes(file), url: URL.createObjectURL(file) })
-      } catch (failure) {
-        batch.setError(message(failure))
-      }
-    })()
+    try {
+      const bytes = await readBytes(file)
+      if (uploaded) URL.revokeObjectURL(uploaded.url)
+      setUploaded({ bytes, url: URL.createObjectURL(toBlob(bytes, file.type)) })
+    } catch (failure) {
+      batch.setError(message(failure))
+    }
   }
 
   /** The signature as PNG bytes, whichever way it was made. */
@@ -147,7 +134,7 @@ export function Sign() {
     if (!canvas || !drawn) return null
     // The canvas never gets a background, so the PNG carries the ink on
     // transparency and the page shows through around the strokes.
-    return new Uint8Array(await (await canvasToBlob(canvas, 'image/png')).arrayBuffer())
+    return canvasToBytes(canvas, 'image/png')
   }
 
   async function run() {
@@ -169,158 +156,104 @@ export function Sign() {
         width,
         ...(page === '' ? {} : { pages: [Number(page) - 1] }),
       })
-      return {
-        result: {
-          blob: toBlob(signed, 'application/pdf'),
-          name: `${stem(item.name)}-signed.pdf`,
-          size: signed.length,
-        },
-        note: `${t.batch.done} · ${humanSize(signed.length)}`,
-      }
+      return { result: pdfOf(item, 'signed', signed) }
     }, t.sign.working)
   }
 
   return (
-    <Workspace
-      title={t.tools.sign.label}
-      accept={ACCEPT}
-      onFiles={(files) => void batch.add(files)}
-      error={batch.error}
-      busy={batch.busy}
-      empty={
-        loaded
-          ? undefined
-          : { icon: <SignIcon />, title: t.sign.emptyTitle, hint: t.sign.emptyHint }
-      }
-      toolbar={
-        loaded ? (
-          <>
-            <FilePicker accept={ACCEPT} onFiles={(files) => void batch.add(files)}>
-              <Button>
-                <PlusIcon />
-                {t.batch.add}
-              </Button>
-            </FilePicker>
-            <span className="text-muted text-body hidden truncate sm:inline">
-              {t.batch.count(batch.items.length)}
-            </span>
-            <Spacer />
-            <Segmented
-              label={t.tools.sign.label}
-              value={source}
-              onChange={setSource}
-              options={[
-                { value: 'draw', label: t.sign.draw },
-                { value: 'image', label: t.sign.upload },
-              ]}
-            />
-            <Button variant="ghost" onClick={batch.clear}>
-              {t.clear}
-            </Button>
-          </>
-        ) : undefined
+    <BatchWorkspace
+      tool="sign"
+      batch={batch}
+      controls={
+        <Segmented
+          aria-label={t.tools.sign.label}
+          value={source}
+          onChange={setSource}
+          options={[
+            { value: 'draw', label: t.sign.draw },
+            { value: 'image', label: t.sign.upload },
+          ]}
+        />
       }
       footer={
-        loaded ? (
-          <>
-            <Field label={t.sign.where}>
+        <>
+          <Field label={t.sign.where}>
+            <Select
+              value={position}
+              onChange={setPosition}
+              options={CORNERS.map((corner) => ({ value: corner, label: corner }))}
+            />
+          </Field>
+          {pages > 0 ? (
+            <Field label={t.sign.onPage}>
               <Select
-                aria-label={t.sign.where}
-                value={position}
-                onChange={(event) => setPosition(event.target.value as Corner)}
-              >
-                {CORNERS.map((corner) => (
-                  <option key={corner} value={corner}>
-                    {corner}
-                  </option>
-                ))}
-              </Select>
+                value={page}
+                onChange={setPage}
+                options={[
+                  { value: '', label: t.sign.lastPage },
+                  ...Array.from({ length: pages }, (_, i) => ({
+                    value: String(i + 1),
+                    label: t.page(i + 1),
+                  })),
+                ]}
+              />
             </Field>
-            {pages > 0 ? (
-              <Field label={t.sign.onPage}>
-                <Select
-                  aria-label={t.sign.onPage}
-                  value={page}
-                  onChange={(event) => setPage(event.target.value)}
-                >
-                  <option value="">{t.sign.lastPage}</option>
-                  {Array.from({ length: pages }, (_, i) => (
-                    <option key={i} value={i + 1}>
-                      {t.export.pageLabel(i + 1)}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            ) : (
-              <span className="text-muted text-caption">{t.batch.lastPageEach}</span>
-            )}
-            <Field label={t.sign.width}>
-              <Slider label={t.sign.width} value={width} onChange={setWidth} min={40} max={400} />
-            </Field>
-            <Spacer />
-            {batch.results.length > 0 && (
-              <Button onClick={() => void batch.download()}>
-                <DownloadIcon />
-                {t.batch.download(batch.results.length)}
-              </Button>
-            )}
-            <Button variant="primary" onClick={() => void run()} disabled={batch.busy !== null}>
-              {batch.busy ?? t.sign.run}
-            </Button>
-          </>
-        ) : undefined
+          ) : (
+            <span className="text-muted text-caption">{t.batch.lastPageEach}</span>
+          )}
+          <Field label={t.sign.width}>
+            <Slider value={width} onChange={setWidth} min={40} max={400} />
+          </Field>
+          <Actions batch={batch} label={t.sign.run} onRun={run} />
+        </>
       }
     >
-      {loaded && (
-        <div className="mx-auto flex max-w-[640px] flex-col gap-4 p-5 sm:p-8">
-          {/* Said next to the control rather than in a footnote: someone reaching
-              for this is often about to rely on it meaning more than it does. */}
-          <p className="bg-fill text-body rounded-card px-3 py-2 leading-relaxed">
-            {t.sign.notCrypto}
-          </p>
+      <div className="mx-auto flex max-w-[640px] flex-col gap-4 p-5 sm:p-8">
+        {/* Said next to the control rather than in a footnote: someone reaching
+            for this is often about to rely on it meaning more than it does. */}
+        <Notice>{t.sign.notCrypto}</Notice>
 
-          {source === 'draw' ? (
-            <>
-              <canvas
-                ref={pad}
-                width={PAD_WIDTH}
-                height={PAD_HEIGHT}
-                aria-label={t.sign.drawHere}
-                onPointerDown={start}
-                onPointerMove={extend}
-                onPointerUp={stop}
-                onPointerCancel={stop}
-                className="ring-line bg-surface aspect-[3/1] w-full touch-none rounded-card ring-1"
-              />
-              <div className="flex items-center gap-3">
-                <span className="text-muted text-caption">{t.sign.drawHere}</span>
-                <Spacer />
-                <Button variant="ghost" onClick={wipe} disabled={!drawn}>
-                  {t.sign.clearDrawing}
-                </Button>
-              </div>
-            </>
-          ) : (
-            <div className="flex flex-col items-start gap-3">
-              <FilePicker accept={SIGNATURE_ACCEPT} onFiles={useImage}>
-                <Button>
-                  <PlusIcon />
-                  {t.sign.upload}
-                </Button>
-              </FilePicker>
-              {uploaded && (
-                <img
-                  src={uploaded.url}
-                  alt=""
-                  className="ring-line bg-surface max-h-40 rounded-card object-contain p-2 ring-1"
-                />
-              )}
+        {source === 'draw' ? (
+          <>
+            <canvas
+              ref={pad}
+              width={PAD_WIDTH}
+              height={PAD_HEIGHT}
+              aria-label={t.sign.drawHere}
+              onPointerDown={start}
+              onPointerMove={extend}
+              onPointerUp={stop}
+              onPointerCancel={stop}
+              className="ring-line bg-surface aspect-[3/1] w-full touch-none rounded-card ring-1"
+            />
+            <div className="flex items-center gap-3">
+              <span className="text-muted text-caption">{t.sign.drawHere}</span>
+              <Spacer />
+              <Button variant="ghost" onClick={wipe} disabled={!drawn}>
+                {t.sign.clearDrawing}
+              </Button>
             </div>
-          )}
+          </>
+        ) : (
+          <div className="flex flex-col items-start gap-3">
+            <FilePicker accept={SIGNATURE_ACCEPT} onFiles={upload}>
+              <Button>
+                <PlusIcon />
+                {t.sign.upload}
+              </Button>
+            </FilePicker>
+            {uploaded && (
+              <img
+                src={uploaded.url}
+                alt=""
+                className="ring-line bg-surface max-h-40 rounded-card object-contain p-2 ring-1"
+              />
+            )}
+          </div>
+        )}
 
-          <FileList items={batch.items} onRemove={batch.remove} className="" />
-        </div>
-      )}
-    </Workspace>
+        <FileList batch={batch} className="" />
+      </div>
+    </BatchWorkspace>
   )
 }

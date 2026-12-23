@@ -23,7 +23,7 @@ import type { Pixels } from './images.ts'
  * and 268435456 pixels of area.
  */
 const MAX_SIDE = 65535
-const MAX_AREA = 268_435_456
+export const MAX_AREA = 268_435_456
 
 export class CanvasTooSmall extends Error {}
 
@@ -105,6 +105,12 @@ export function pixelsFrom(source: CanvasImageSource, width: number, height: num
   const context = blank(width, height)
   context.drawImage(source, 0, 0)
   return context.getImageData(0, 0, width, height)
+}
+
+export async function canvasToBytes(
+  ...drawing: Parameters<typeof canvasToBlob>
+): Promise<Uint8Array> {
+  return new Uint8Array(await (await canvasToBlob(...drawing)).arrayBuffer())
 }
 
 export async function canvasToBlob(

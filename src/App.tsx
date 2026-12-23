@@ -5,7 +5,7 @@ import { CloudBehind, CloudFooter, CloudFront, CloudOverTop, Hero } from './ui/L
 import { Sidebar, ShellContext, TOOL_IDS, type ToolId } from './ui/Sidebar.tsx'
 import { LangContext, STRINGS } from './ui/i18n.ts'
 import { loadLang, saveLang, type Lang } from './ui/prefs.ts'
-import { Button, cx } from './ui/kit.tsx'
+import { Button, CrossIcon, cx } from './ui/kit.tsx'
 
 /*
   Split at the tool, not at the page. Someone who lands here is shown a sky, a
@@ -189,7 +189,7 @@ export default function App() {
                 onClick={() => nav.current?.close()}
                 className="px-2"
               >
-                <CloseIcon />
+                <CrossIcon size={16} stroke={1.5} />
               </Button>
             </div>
 
@@ -205,22 +205,5 @@ export default function App() {
         </dialog>
       </ShellContext>
     </LangContext>
-  )
-}
-
-function CloseIcon() {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width="16"
-      height="16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <path d="M4 4l8 8M12 4l-8 8" />
-    </svg>
   )
 }

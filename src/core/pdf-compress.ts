@@ -1,6 +1,6 @@
 import { PDFArray, PDFDict, PDFName, PDFRawStream, type PDFObject } from '@cantoo/pdf-lib'
 import { jpegChannels } from './image-meta.ts'
-import { decodeWithCodec, encodeImage, resize, type Pixels } from './images.ts'
+import { clampQuality, decodeWithCodec, encodeImage, resize, type Pixels } from './images.ts'
 import { PartMissing } from './parts.ts'
 import { openPdf } from './pdf-security.ts'
 
@@ -100,13 +100,6 @@ function channelsToWrite(stream: PDFRawStream): 1 | 3 | null {
   return unmixed ? null : 3
 }
 
-function clamp(quality: number): number {
-  if (!Number.isFinite(quality) || quality < 1 || quality > 100) {
-    throw new Error('quality must be a number from 1 to 100')
-  }
-  return Math.round(quality)
-}
-
 /**
  * Re-encode the images in a PDF and hand back the smaller document.
  *
@@ -119,7 +112,7 @@ export async function compressPdf(
   file: Uint8Array,
   options: CompressOptions = {},
 ): Promise<CompressReport> {
-  const quality = clamp(options.quality ?? 55)
+  const quality = clampQuality(options.quality ?? 55)
   const { maxSide } = options
   if (maxSide !== undefined && (!Number.isFinite(maxSide) || maxSide < 1)) {
     throw new Error('the longest side must be a whole number of pixels, 1 or more')

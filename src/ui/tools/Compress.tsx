@@ -1,14 +1,10 @@
 import { useState } from 'react'
 import { compressPdf, compressToFit } from '../../core/pdf-compress.ts'
+import { dotted } from '../../core/text.ts'
 import { humanSize, sizeChange } from '../../core/units.ts'
-import { FileList, useBatch, useForgetOnChange } from '../batch.tsx'
-import { FilePicker } from '../Dropzone.tsx'
-import { Spacer, Workspace } from '../Workspace.tsx'
-import { Button, CompressIcon, DownloadIcon, Field, PlusIcon, Select, Slider } from '../kit.tsx'
+import { Actions, BatchWorkspace, FileList, pdfOf, useBatch, useForgetOnChange } from '../batch.tsx'
+import { Field, Hint, Select, Slider } from '../kit.tsx'
 import { useT } from '../i18n.ts'
-import { stem, toBlob } from '../files.ts'
-
-const ACCEPT = '.pdf'
 
 /** Caps offered rather than a free number: these are the sizes worth printing at. */
 const LONGEST_SIDES = ['', '2400', '1600', '1200', '800']
@@ -49,117 +45,60 @@ export function Compress() {
         }
       }
       return {
-        result: {
-          blob: toBlob(result.bytes, 'application/pdf'),
-          name: `${stem(item.name)}-compressed.pdf`,
-          size: result.after,
-        },
-        note:
-          `${humanSize(result.before)} → ${humanSize(result.after)} · ` +
-          t.compress.result(sizeChange(result.before, result.after), result.replaced) +
+        result: pdfOf(item, 'compressed', result.bytes),
+        note: dotted(
+          `${humanSize(result.before)} → ${humanSize(result.after)}`,
+          t.compress.result(sizeChange(result.before, result.after), result.replaced),
           // A limit nothing could meet is worth saying: the file is still
           // offered, but sending it somewhere that will bounce it is worse
           // than being told now.
-          (result.fits
-            ? ''
-            : ` · ${t.compress.tooBig(humanSize(result.after), humanSize(target))}`),
+          !result.fits && t.compress.tooBig(humanSize(result.after), humanSize(target)),
+        ),
       }
     }, t.compress.working)
   }
 
-  const loaded = batch.items.length > 0
-
   return (
-    <Workspace
-      title={t.tools.compress.label}
-      accept={ACCEPT}
-      onFiles={(files) => void batch.add(files)}
-      error={batch.error}
-      busy={batch.busy}
-      empty={
-        loaded
-          ? undefined
-          : { icon: <CompressIcon />, title: t.compress.emptyTitle, hint: t.compress.emptyHint }
-      }
-      toolbar={
-        loaded ? (
-          <>
-            <FilePicker accept={ACCEPT} onFiles={(files) => void batch.add(files)}>
-              <Button>
-                <PlusIcon />
-                {t.batch.add}
-              </Button>
-            </FilePicker>
-            <span className="text-muted text-body hidden truncate sm:inline">
-              {t.batch.count(batch.items.length)}
-            </span>
-            <Spacer />
-            <Button variant="ghost" onClick={batch.clear}>
-              {t.clear}
-            </Button>
-          </>
-        ) : undefined
-      }
+    <BatchWorkspace
+      tool="compress"
+      batch={batch}
       footer={
-        loaded ? (
-          <>
-            <Field label={t.compress.target}>
-              <Select
-                aria-label={t.compress.target}
-                value={String(target)}
-                onChange={(event) => setTarget(Number(event.target.value))}
-              >
-                {TARGETS.map((size) => (
-                  <option key={size} value={size}>
-                    {size === 0 ? t.compress.noTarget : humanSize(size)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            {/* A limit picks its own settings, so offering these as well would
-                be two answers to one question. */}
-            {target === 0 && (
-              <>
-                <Field label={t.compress.quality}>
-                  <Slider label={t.compress.quality} value={quality} onChange={setQuality} />
-                </Field>
-                <Field label={t.compress.maxSide}>
-                  <Select
-                    aria-label={t.compress.maxSide}
-                    value={maxSide}
-                    onChange={(event) => setMaxSide(event.target.value)}
-                  >
-                    {LONGEST_SIDES.map((side) => (
-                      <option key={side} value={side}>
-                        {side === '' ? t.compress.unlimited : `${side} px`}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              </>
-            )}
-            <Spacer />
-            {batch.results.length > 0 && (
-              <Button onClick={() => void batch.download()}>
-                <DownloadIcon />
-                {t.batch.download(batch.results.length)}
-              </Button>
-            )}
-            <Button variant="primary" onClick={() => void run()} disabled={batch.busy !== null}>
-              {batch.busy ?? t.compress.run}
-            </Button>
-          </>
-        ) : undefined
+        <>
+          <Field label={t.compress.target}>
+            <Select
+              value={String(target)}
+              onChange={(size) => setTarget(Number(size))}
+              options={TARGETS.map((size) => ({
+                value: String(size),
+                label: size === 0 ? t.compress.noTarget : humanSize(size),
+              }))}
+            />
+          </Field>
+          {/* A limit picks its own settings, so offering these as well would
+              be two answers to one question. */}
+          {target === 0 && (
+            <>
+              <Field label={t.compress.quality}>
+                <Slider value={quality} onChange={setQuality} />
+              </Field>
+              <Field label={t.compress.maxSide}>
+                <Select
+                  value={maxSide}
+                  onChange={setMaxSide}
+                  options={LONGEST_SIDES.map((side) => ({
+                    value: side,
+                    label: side === '' ? t.compress.unlimited : `${side} px`,
+                  }))}
+                />
+              </Field>
+            </>
+          )}
+          <Actions batch={batch} label={t.compress.run} onRun={run} />
+        </>
       }
     >
-      {loaded && (
-        <>
-          <p className="text-muted text-footnote mx-auto w-full max-w-[720px] px-5 pt-4 sm:px-8">
-            {target === 0 ? t.compress.hint : t.compress.targetHint}
-          </p>
-          <FileList items={batch.items} onRemove={batch.remove} />
-        </>
-      )}
-    </Workspace>
+      <Hint>{target === 0 ? t.compress.hint : t.compress.targetHint}</Hint>
+      <FileList batch={batch} />
+    </BatchWorkspace>
   )
 }

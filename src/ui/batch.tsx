@@ -1,9 +1,12 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { eachFile } from '../core/pile.ts'
+import { dotted } from '../core/text.ts'
 import { humanSize } from '../core/units.ts'
-import { newId, readBytes, save, saveAll, useOnce } from './files.ts'
+import { newId, readBytes, save, saveAll, stem, toBlob, useOnce, without } from './files.ts'
 import { useT } from './i18n.ts'
 import { useJob, type Job } from './job.ts'
+import { Button, CrossIcon, DownloadIcon } from './kit.tsx'
+import { Spacer, Workspace, type WorkspaceProps } from './Workspace.tsx'
 
 /** A finished file, waiting for the Download button. */
 export interface Output {
@@ -22,6 +25,11 @@ export interface Item {
   result?: Output
   /** What the last run had to say about it, whether or not it produced a file. */
   note?: string
+}
+
+/** A finished PDF, called after the file it was made from. */
+export function pdfOf(item: Item, what: string, bytes: Uint8Array): Output {
+  return { blob: toBlob(bytes), name: `${stem(item.name)}-${what}.pdf`, size: bytes.length }
 }
 
 /**
@@ -79,16 +87,16 @@ export function useBatch() {
     setError(null)
   }
 
+  /** One document at a time: this one takes the place of what is there. */
+  function open(files: File[]): void {
+    clear()
+    void add(files.slice(0, 1))
+  }
+
   function remove(id: string): void {
     // Without the last one there is nothing left to be at work on.
     if (items.every((item) => item.id === id)) return clear()
-    setItems((previous) =>
-      previous.filter((item) => {
-        if (item.id !== id) return true
-        URL.revokeObjectURL(item.url)
-        return false
-      }),
-    )
+    setItems((previous) => without(previous, [id]))
   }
 
   /** Drops every result, and the run that is making new ones. */
@@ -165,6 +173,7 @@ export function useBatch() {
     error,
     setError,
     add,
+    open,
     clear,
     remove,
     forget,
@@ -172,6 +181,8 @@ export function useBatch() {
     download,
   }
 }
+
+export type Batch = ReturnType<typeof useBatch>
 
 /**
  * A result belongs to the settings that produced it, so every setting drops
@@ -182,11 +193,74 @@ export function useBatch() {
  * back is called when one of these changes and not when the tool opens, and a
  * layout effect does it before the screen is drawn again.
  */
-export function useForgetOnChange(
-  { forget }: ReturnType<typeof useBatch>,
-  settings: readonly unknown[],
-): void {
+export function useForgetOnChange({ forget }: Batch, settings: readonly unknown[]): void {
   useLayoutEffect(() => forget, settings)
+}
+
+/**
+ * The frame of a tool that works through a batch. Unless the tool says
+ * otherwise it takes a pile of PDFs, and Clear and the error bar are the batch's.
+ */
+export function BatchWorkspace({
+  batch,
+  ...own
+}: { batch: Batch } & Partial<WorkspaceProps> & Pick<WorkspaceProps, 'tool'>) {
+  const t = useT()
+  return (
+    <Workspace
+      accept=".pdf"
+      onFiles={batch.add}
+      loaded={batch.items.length > 0}
+      add={t.batch.add}
+      count={t.batch.count(batch.items.length)}
+      onClear={batch.clear}
+      busy={batch.busy}
+      error={batch.error}
+      {...own}
+    />
+  )
+}
+
+/** Hands over what the last run made, and is only there when it made something. */
+export function Download({ batch }: { batch: Batch }) {
+  const t = useT()
+  if (batch.results.length === 0) return null
+  return (
+    <Button onClick={() => void batch.download()}>
+      <DownloadIcon />
+      {t.batch.download(batch.results.length)}
+    </Button>
+  )
+}
+
+/**
+ * How the footer of such a tool ends: what is still to be said, the files that
+ * are ready, and the button that makes them.
+ */
+export function Actions({
+  batch,
+  busy = batch.busy,
+  label,
+  onRun,
+  children,
+}: {
+  batch: Batch
+  /** What is going on, for a tool that has more to do than the runs of its batch. */
+  busy?: string | null
+  label: string
+  onRun: () => Promise<void>
+  children?: ReactNode
+}) {
+  return (
+    <>
+      <Spacer />
+      {children}
+      <Download batch={batch} />
+      <Button variant="primary" onClick={() => void onRun()} disabled={busy !== null}>
+        {busy ?? label}
+      </Button>
+    </>
+  )
 }
 
 /**
@@ -195,19 +269,19 @@ export function useForgetOnChange(
  * in a folder of fifty costs more than it tells anyone.
  */
 export function FileList({
-  items,
-  onRemove,
+  batch,
   className = 'mx-auto max-w-[720px] p-5 sm:p-8',
 }: {
-  items: Item[]
-  onRemove: (id: string) => void
+  batch: Batch
   /** Layout is the caller's, since this sits inside their column as often as on its own. */
   className?: string
 }) {
   const t = useT()
+  const about = ({ bytes, result, note }: Item) =>
+    note ?? (result ? dotted(t.batch.done, humanSize(result.size)) : humanSize(bytes.length))
   return (
     <ul className={`flex flex-col gap-2 ${className}`}>
-      {items.map((item) => (
+      {batch.items.map((item) => (
         <li
           key={item.id}
           className="border-line bg-raised flex items-center gap-3 rounded-card border px-3 py-2"
@@ -216,24 +290,15 @@ export function FileList({
             {item.name}
           </span>
           <span className="text-muted text-caption shrink-0 text-right tabular-nums">
-            {item.note ?? humanSize(item.bytes.length)}
+            {about(item)}
           </span>
           <button
             type="button"
             aria-label={`${t.remove} ${item.name}`}
-            onClick={() => onRemove(item.id)}
+            onClick={() => batch.remove(item.id)}
             className="text-muted hover:text-ink grid h-6 w-6 shrink-0 place-items-center rounded-inner touch:h-10 touch:w-10"
           >
-            <svg
-              viewBox="0 0 16 16"
-              width="10"
-              height="10"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            >
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
+            <CrossIcon />
           </button>
         </li>
       ))}
