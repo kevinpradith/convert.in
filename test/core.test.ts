@@ -713,7 +713,8 @@ test('sizes are reported in the units an upload form means', () => {
 test('a download name cannot carry anything but a name', () => {
   assert.equal(safeName('report.pdf'), 'report.pdf')
   assert.equal(safeName('../../etc/passwd'), '-..-etc-passwd', 'separators cannot escape')
-  assert.equal(safeName('  .bashrc'), 'bashrc', 'trimmed first, so the dot is still leading')
+  assert.equal(safeName('  .bashrc'), 'bashrc', 'a dot behind a space still hides')
+  assert.equal(safeName('. bashrc'), 'bashrc', 'and a space behind a dot is still in front')
   assert.equal(safeName('a:b.pdf'), 'ab.pdf', 'a colon is an alternate data stream on Windows')
   assert.equal(safeName('report .'), 'report', 'Windows drops these and Unix does not')
   assert.equal(safeName('   '), 'convert.in.pdf', 'something has to be offered')
