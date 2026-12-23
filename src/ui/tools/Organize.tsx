@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CanvasHidden } from '../../core/canvas.ts'
 import {
   assemblePages,
   hasFormFields,
@@ -75,6 +76,14 @@ export function Organize() {
   async function add(files: File[]) {
     setError(null)
     setBusy(t.organize.reading)
+    // Pages can be told apart by their numbers too, so a browser that will not
+    // show what is on them is no reason not to sort them.
+    let unseen: string | null = null
+    const withoutPicture = (failure: unknown): string => {
+      if (!(failure instanceof CanvasHidden)) throw failure
+      unseen = message(failure)
+      return ''
+    }
     const failed = await eachFile(
       files,
       (file) => file.name,
@@ -92,7 +101,7 @@ export function Organize() {
               id: newId(),
               sourceId: source.id,
               page: number - 1,
-              url: await renderThumbnail(doc, number),
+              url: await renderThumbnail(doc, number).catch(withoutPicture),
               rotation: 0,
               label: `${stem(file.name)} · ${number}`,
             })
@@ -104,7 +113,7 @@ export function Organize() {
         }
       },
     )
-    setError(failed)
+    setError(failed ?? unseen)
     setBusy(null)
   }
 
