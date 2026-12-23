@@ -149,6 +149,11 @@ function* jpegSegments(bytes: Uint8Array): Generator<{ marker: number; data: Uin
   let at = 2
   while (at + 4 <= bytes.length && bytes[at] === 0xff) {
     const marker = bytes[at + 1]!
+    // Any number of these may stand in front of a marker, to fill up space.
+    if (marker === 0xff) {
+      at++
+      continue
+    }
     // Start of scan: everything past here is compressed pixels.
     if (marker === 0xda || marker === 0xd9) return
     const length = big16(bytes, at + 2)
@@ -181,6 +186,20 @@ function jpegMeta(bytes: Uint8Array): ImageMeta {
 
   if (exif === null) return { orientation: 1, dpi: jfifDpi }
   return { orientation: exif.orientation, dpi: exif.dpi ?? jfifDpi }
+}
+
+/**
+ * How many numbers a JPEG keeps for a pixel: 1 for greys, 3 for colours, 4 for
+ * inks. Null when the file never gets as far as saying.
+ */
+export function jpegChannels(bytes: Uint8Array): number | null {
+  for (const { marker, data } of jpegSegments(bytes)) {
+    // The start of a frame, which has thirteen markers. The three left out of
+    // the run are two kinds of table and one that was never defined.
+    const frame = marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)
+    if (frame) return data[5] ?? null
+  }
+  return null
 }
 
 /* --------------------------------- colours -------------------------------- */

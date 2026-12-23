@@ -1,4 +1,5 @@
-import { PDFDict, PDFName, PDFRawStream } from '@cantoo/pdf-lib'
+import { PDFArray, PDFDict, PDFName, PDFRawStream, type PDFObject } from '@cantoo/pdf-lib'
+import { jpegChannels } from './image-meta.ts'
 import { decodeWithCodec, encodeImage, resize, type Pixels } from './images.ts'
 import { PartMissing } from './parts.ts'
 import { openPdf } from './pdf-security.ts'
@@ -47,7 +48,8 @@ export interface CompressReport {
   /**
    * Images left alone because nothing here can read them: fax, JBIG2 and
    * JPEG 2000, which are already compressed about as far as they go, and the
-   * Flate images that are usually diagrams rather than photographs.
+   * Flate images that are usually diagrams rather than photographs. The few
+   * that would not come out the same are among them too.
    */
   skipped: number
 }
@@ -55,33 +57,47 @@ export interface CompressReport {
 /** The one image encoding this re-encodes: DCTDecode is a JPEG, byte for byte. */
 const JPEG_FILTER = '/DCTDecode'
 
-function nameOf(dict: PDFDict, key: string): string | undefined {
-  return dict.get(PDFName.of(key))?.toString()
+function entry(dict: PDFDict, key: string): PDFObject | undefined {
+  return dict.lookup(PDFName.of(key))
 }
 
-function numberOf(dict: PDFDict, key: string): number {
-  return Number(dict.get(PDFName.of(key))?.toString())
+/** The same for a filter and its settings, which can also be written as a list of one. */
+function onlyEntry(dict: PDFDict, key: string): PDFObject | undefined {
+  const value = entry(dict, key)
+  return value instanceof PDFArray && value.size() === 1 ? value.lookup(0) : value
 }
 
 /**
- * Whether this object is a picture this can rewrite.
+ * How many channels to write this picture with again, which is as many as it
+ * has. Null for one to leave exactly as it is.
  *
- * An image mask is a stencil rather than a picture, one bit a pixel, and
- * running it through a photographic encoder would both grow it and destroy it.
+ * The document says what the numbers in a picture stand for, and it goes on
+ * saying so. That works for as long as they mean nearly the same after they
+ * have been through a photographic encoder.
  */
-function isRewritableImage(stream: PDFRawStream): boolean {
-  const dict = stream.dict
-  if (nameOf(dict, 'Subtype') !== '/Image') return false
-  if (nameOf(dict, 'Filter') !== JPEG_FILTER) return false
-  if (dict.get(PDFName.of('ImageMask'))?.toString() === 'true') return false
-  // A /Mask written as an array is a colour-key mask: ranges of component
-  // values to drop, counted in the image's own colour space. Everything here
-  // comes out as three-channel RGB, so a range written for a one-channel scan
-  // would then be read against the wrong components and punch holes in the
-  // picture. A /Mask that is a reference points at a separate stencil stream,
-  // which does not care what the base image is made of.
-  if (nameOf(dict, 'Mask')?.startsWith('[') === true) return false
-  return true
+function channelsToWrite(stream: PDFRawStream): 1 | 3 | null {
+  const { dict } = stream
+  if (String(onlyEntry(dict, 'Filter')) !== JPEG_FILTER) return null
+  // A stencil rather than a picture, one bit a pixel: an encoder for
+  // photographs would both grow it and destroy it.
+  if (String(entry(dict, 'ImageMask')) === 'true') return null
+  // A /Mask that is a list drops the pixels whose numbers fall into a range,
+  // and the numbers move a little here. One that is a stream is a stencil of
+  // its own, which does not care what lies under it.
+  if (entry(dict, 'Mask') instanceof PDFArray) return null
+  // Numbers that are places in a list of colours: one off is another colour.
+  const space = entry(dict, 'ColorSpace')
+  if (space instanceof PDFArray && String(space.lookup(0)) === '/Indexed') return null
+
+  const channels = jpegChannels(stream.getContents())
+  if (channels === 1) return 1
+  // Four are the inks of a print, which the decoder here cannot read.
+  if (channels !== 3) return null
+  // A JPEG keeps colours as brightness and two differences. This says that one
+  // does not, and says it to whoever reads the document, not to the decoder.
+  const settings = onlyEntry(dict, 'DecodeParms')
+  const unmixed = settings instanceof PDFDict && String(entry(settings, 'ColorTransform')) === '0'
+  return unmixed ? null : 3
 }
 
 function clamp(quality: number): number {
@@ -116,9 +132,11 @@ export async function compressPdf(
 
   for (const [ref, object] of pdf.context.enumerateIndirectObjects()) {
     if (!(object instanceof PDFRawStream)) continue
-    if (nameOf(object.dict, 'Subtype') !== '/Image') continue
+    const { dict } = object
+    if (String(entry(dict, 'Subtype')) !== '/Image') continue
     images++
-    if (!isRewritableImage(object)) {
+    const channels = channelsToWrite(object)
+    if (channels === null) {
       skipped++
       continue
     }
@@ -126,7 +144,10 @@ export async function compressPdf(
     const original = object.getContents()
     let pixels: Pixels
     try {
-      pixels = await decodeWithCodec(original, 'jpeg')
+      // A PDF reader pays no attention to the EXIF orientation of a picture.
+      // Whoever put a sideways photo on the page has turned the page, or the
+      // picture on it.
+      pixels = await decodeWithCodec(original, 'jpeg', { asStored: true })
     } catch (failure) {
       // Nothing has been tried yet when the decoder itself is what is missing,
       // and "already as small as it gets" would be an answer to that.
@@ -136,13 +157,11 @@ export async function compressPdf(
       continue
     }
 
-    // decodeWithCodec applies the EXIF orientation tag, which is right for a
-    // loose photo and wrong for one already placed on a page by a transformation
-    // matrix. Mismatched dimensions are how that shows up, and the safe answer
-    // to it is to leave the image alone.
+    // A document that gives its picture another size than the picture has is
+    // read differently by everyone who opens it, and is no place to guess.
     if (
-      pixels.width !== numberOf(object.dict, 'Width') ||
-      pixels.height !== numberOf(object.dict, 'Height')
+      pixels.width !== Number(String(entry(dict, 'Width'))) ||
+      pixels.height !== Number(String(entry(dict, 'Height')))
     ) {
       skipped++
       continue
@@ -154,21 +173,21 @@ export async function compressPdf(
         ? resize(pixels, pixels.width >= pixels.height ? { width: maxSide } : { height: maxSide })
         : pixels
 
-    const rewritten = await encodeImage(scaled, { format: 'jpeg', quality })
+    const rewritten = await encodeImage(scaled, {
+      format: 'jpeg',
+      quality,
+      grey: channels === 1,
+    })
     if (rewritten.length >= original.length) continue
 
     // The dictionary describes the bytes, so it has to describe the new ones.
-    // Everything here decodes to eight-bit RGB whatever it started as, which
-    // matters for the CMYK scans that carry an inverted /Decode array: left
-    // behind, it would turn the page into a photographic negative.
-    const dict = object.dict
+    // What their numbers stand for is the same as before, so /ColorSpace and
+    // /Decode stay: a scan can well be saved as its own negative, or as the
+    // black ink of a print, and called plain colours it would come out reversed.
     dict.set(PDFName.of('Width'), pdf.context.obj(scaled.width))
     dict.set(PDFName.of('Height'), pdf.context.obj(scaled.height))
-    dict.set(PDFName.of('ColorSpace'), PDFName.of('DeviceRGB'))
-    dict.set(PDFName.of('BitsPerComponent'), pdf.context.obj(8))
     dict.set(PDFName.of('Filter'), PDFName.of('DCTDecode'))
     dict.delete(PDFName.of('DecodeParms'))
-    dict.delete(PDFName.of('Decode'))
     pdf.context.assign(ref, PDFRawStream.of(dict, rewritten))
     replaced++
   }

@@ -63,6 +63,15 @@ still change between minor versions.
   a PNG takes it along into the PDF, where not one of its pixels is touched. A
   profile that is a table rather than a curve and a matrix, as some scanners
   write, goes into a PDF too and is not followed otherwise.
+- **Compress makes a picture smaller and changes nothing else about it.** A scan
+  saved as its own negative, or as the black ink of a print, came out reversed,
+  with a black page and white letters. A photo in wider colours than those of
+  the web came out paler. One whose tag says that it lies upside down was turned
+  over, although a PDF reader pays no attention to that tag, and one whose tag
+  says that it lies on its side was passed over and stayed as big as it was.
+  Every picture keeps its colours, its direction and its place now, greys are
+  written as greys, and the few that cannot be written again without a change
+  are left alone.
 - **No space in front of a name.** A file called ". notes.pdf" was offered as
   " notes.pdf": the dot that hides a file was taken off, the space behind it
   stayed.
