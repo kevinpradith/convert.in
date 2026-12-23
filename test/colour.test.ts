@@ -21,7 +21,7 @@ import {
 } from '../src/core/images.ts'
 import { imagesToPdf } from '../src/core/images-to-pdf.ts'
 import { signPdf } from '../src/core/pdf-sign.ts'
-import { makePng, withChunk, withSegment } from './fixtures.ts'
+import { makePng, onlyPicture, withChunk, withSegment } from './fixtures.ts'
 
 /*
   The colours expected here are not worked out by the code under test. They are
@@ -454,17 +454,7 @@ test('a picture is opened in the colours it was saved in', async () => {
 
 /** What a document says about the colours of its one picture, and the picture. */
 async function pictureIn(file: Uint8Array) {
-  const { context } = await PDFDocument.load(file)
-  const pictures = context
-    .enumerateIndirectObjects()
-    .map(([, object]) => object)
-    .filter(
-      (object): object is PDFRawStream =>
-        object instanceof PDFRawStream &&
-        String(object.dict.get(PDFName.of('Subtype'))) === '/Image',
-    )
-  assert.equal(pictures.length, 1, 'one picture in the document')
-  const picture = pictures[0]!
+  const picture = await onlyPicture(file)
   const space = picture.dict.lookup(PDFName.of('ColorSpace'))
   if (!(space instanceof PDFArray)) return { picture, space: String(space) }
   const profile = space.lookup(1, PDFRawStream)

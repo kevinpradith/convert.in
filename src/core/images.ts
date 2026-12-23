@@ -51,6 +51,8 @@ export interface EncodeImageOptions {
   lossless?: boolean
   /** Colour transparent pixels sit on when the target format has no alpha. */
   background?: string
+  /** Write a JPEG that keeps one number for a pixel instead of three, for a picture of greys. */
+  grey?: boolean
 }
 
 /**
@@ -140,11 +142,18 @@ function buffer(bytes: Uint8Array): ArrayBuffer {
  * Decode with the WebAssembly codecs. These read the five formats they also
  * write, and run identically in both places, so a browser too old for AVIF and
  * a command line with no decoders at all take the same path.
+ *
+ * A JPEG comes out the way up its EXIF orientation says. `asStored` leaves it
+ * lying the way it is saved, for a picture that has its place on a page already.
  */
-export async function decodeWithCodec(bytes: Uint8Array, format: ImageFormat): Promise<Pixels> {
+export async function decodeWithCodec(
+  bytes: Uint8Array,
+  format: ImageFormat,
+  { asStored = false } = {},
+): Promise<Pixels> {
   notices.length = 0
   try {
-    return await runCodec(bytes, format)
+    return await runCodec(bytes, format, asStored)
   } catch (failure) {
     if (failure instanceof PartMissing) throw failure
     throw unreadable(format, failure)
@@ -288,7 +297,11 @@ function unreadable(format: ImageFormat, cause: unknown): Error {
   )
 }
 
-async function runCodec(bytes: Uint8Array, format: ImageFormat): Promise<Pixels> {
+async function runCodec(
+  bytes: Uint8Array,
+  format: ImageFormat,
+  asStored: boolean,
+): Promise<Pixels> {
   const data = buffer(bytes)
   switch (format) {
     case 'png': {
@@ -302,7 +315,7 @@ async function runCodec(bytes: Uint8Array, format: ImageFormat): Promise<Pixels>
         // tag", so a photo taken sideways comes out of here the way up it is
         // meant to be seen. Left off, a phone photo converts rotated: the tag
         // lives in the JPEG and every format this writes to drops it.
-        async (jpeg) => decoded(await jpeg.default(data, { preserveOrientation: true })),
+        async (jpeg) => decoded(await jpeg.default(data, { preserveOrientation: !asStored })),
       )
     case 'webp':
       return withCodec(
@@ -647,7 +660,7 @@ export async function encodeImage(
   pixels: Pixels,
   options: EncodeImageOptions,
 ): Promise<Uint8Array> {
-  const { format, lossless = false, background = '#ffffff' } = options
+  const { format, lossless = false, background = '#ffffff', grey = false } = options
   if (pixels.width < 1 || pixels.height < 1) throw new Error('the image has no pixels')
   const quality = clampQuality(options.quality ?? DEFAULT_QUALITY[format])
   if (lossless && format === 'jpeg') {
@@ -657,7 +670,7 @@ export async function encodeImage(
   const source =
     !KEEPS_ALPHA[format] && hasTransparency(pixels) ? flatten(pixels, background) : pixels
   try {
-    return await runEncoder(source, format, quality, lossless)
+    return await runEncoder(source, { format, quality, lossless, grey })
   } catch (failure) {
     if (failure instanceof PartMissing) throw failure
     // Same story as decoding: whatever the WebAssembly says on the way out is
@@ -671,9 +684,7 @@ export async function encodeImage(
 
 async function runEncoder(
   source: Pixels,
-  format: ImageFormat,
-  quality: number,
-  lossless: boolean,
+  { format, quality, lossless, grey }: Required<Omit<EncodeImageOptions, 'background'>>,
 ): Promise<Uint8Array> {
   const image = asImageData(source)
   switch (format) {
@@ -691,8 +702,11 @@ async function runEncoder(
         () => import('@jsquash/jpeg/encode.js'),
         // MozJPEG's own defaults otherwise: progressive, optimised Huffman
         // tables, and the quantisation table tuned on MS-SSIM rather than the
-        // one from 1992.
-        async (jpeg) => new Uint8Array(await jpeg.default(image, { quality })),
+        // one from 1992. 1 is its number for a picture of greys.
+        async (jpeg) =>
+          new Uint8Array(
+            await jpeg.default(image, grey ? { quality, color_space: 1 } : { quality }),
+          ),
       )
     case 'webp':
       return withCodec(
