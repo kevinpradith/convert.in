@@ -65,9 +65,9 @@ interface Embeddable {
 
 /**
  * PDF can carry a JPEG or a PNG and nothing else, so anything else has to
- * become one first. Handed a decoder, this turns a WebP, an AVIF or a phone's
- * HEIC into a lossless PNG on the way in; without one it says what it was
- * given rather than "unsupported image".
+ * become one first. Handed a decoder, this turns a WebP, an AVIF or, in Safari,
+ * a phone's HEIC into a lossless PNG on the way in; without one it says what it
+ * was given rather than "unsupported image".
  *
  * A JPEG or PNG goes through untouched, which keeps the conversion lossless
  * but also means nothing has looked at its EXIF orientation. That tag is

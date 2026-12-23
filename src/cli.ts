@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
 import { chmod, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join, sep } from 'node:path'
 
 import { guide, type Lang } from './help.ts'
 import { askSecret } from './prompt.ts'
@@ -149,7 +149,14 @@ function ordered(files: string[], mode: string): string[] {
   return files
 }
 const beside = (input: string, name: string) => join(dirname(input), name)
-const read = (path: string) => readFile(path).then((buffer) => new Uint8Array(buffer))
+const read = (path: string) =>
+  readFile(path).then(
+    (buffer) => new Uint8Array(buffer),
+    (cause: NodeJS.ErrnoException) => {
+      if (cause.code === 'ENOENT') fail(`${path} does not exist.`)
+      throw cause
+    },
+  )
 
 /**
  * One file after another. What could not be done is said at the end, where it is
@@ -174,9 +181,38 @@ async function exists(target: string): Promise<boolean> {
   }
 }
 
-/** Never write over something that is already there without being told to. */
+/**
+ * A typo in the fortieth filename is found before the first file is worked on
+ * rather than after thirty-nine of them are.
+ */
+async function allThere(files: string[]) {
+  for (const file of files) {
+    if (!(await exists(file))) fail(`${file} does not exist.`)
+  }
+}
+
+const isFolder = (path: string) =>
+  stat(path).then(
+    (found) => found.isDirectory(),
+    () => false,
+  )
+
+/**
+ * Never write over something that is already there without being told to.
+ *
+ * A folder takes the file under the name it would have had beside the input. How
+ * many files there are is often a glob's doing, and "-o out/" means the same
+ * thing when it matches one as when it matches two.
+ */
 async function outputFile(explicit: string | undefined, fallback: string, force: boolean) {
-  const target = explicit === undefined ? fallback : localPath(explicit)
+  let target = fallback
+  if (explicit !== undefined) {
+    target = localPath(explicit)
+    if (target.endsWith('/') || target.endsWith(sep) || (await isFolder(target))) {
+      await mkdir(target, { recursive: true })
+      target = join(target, basename(fallback))
+    }
+  }
   if (!force && (await exists(target))) {
     fail(`${target} already exists. Add --force to overwrite it.`)
   }
@@ -327,7 +363,7 @@ async function main(): Promise<void> {
       out: { type: 'string', short: 'o' },
       pages: { type: 'string', short: 'p' },
       force: { type: 'boolean', short: 'f', default: false },
-      size: { type: 'string', default: 'fit' },
+      size: { type: 'string' },
       orientation: { type: 'string', default: 'auto' },
       margin: { type: 'string' },
       dpi: { type: 'string' },
@@ -380,9 +416,9 @@ async function main(): Promise<void> {
   const force = values.force
 
   /**
-   * Run a one-in, one-out command over however many files were given. A single
-   * input keeps -o meaning the file it has always meant; several turn it into a
-   * directory, because several results cannot share one name.
+   * Run a one-in, one-out command over however many files were given. For a
+   * single input -o can be the file itself; several turn it into a directory,
+   * because several results cannot share one name.
    *
    * Every target is worked out and checked before the first one is written, so
    * a batch that would overwrite or collide stops with nothing half done.
@@ -392,12 +428,8 @@ async function main(): Promise<void> {
     name: (input: string) => string,
     work: (file: Uint8Array, input: string) => Promise<Produced | null>,
   ): Promise<void> {
-    // Every input is checked before any output directory is made, so a typo in
-    // the fortieth filename is found before the first file is written rather
-    // than after thirty-nine of them are.
-    for (const input of inputs) {
-      if (!(await exists(input))) fail(`${input} does not exist.`)
-    }
+    // Before any output directory is made, too.
+    await allThere(inputs)
     const many = inputs.length > 1
     const outDir = many ? await outputDir(values.out, dirname(inputs[0]!), true) : undefined
     const targets: string[] = []
@@ -650,15 +682,15 @@ async function main(): Promise<void> {
 
     case 'images': {
       const files = ordered(requireInputs(rest, 'images'), values.sort)
-      const out = await outputFile(values.out, beside(files[0]!, `${commonName(files)}.pdf`), force)
       const sources = await Promise.all(files.map(read))
+      const out = await outputFile(values.out, beside(files[0]!, `${commonName(files)}.pdf`), force)
       files.forEach((input, at) => {
         if (looksTruncated(sources[at]!)) {
           warn(`${basename(input)} stops before the end of the picture, so part of it is missing.`)
         }
       })
       const pdf = await imagesToPdf(sources, {
-        pageSize: oneOf<PageSize>(values.size, ['fit', 'a4', 'letter'], 'size'),
+        pageSize: oneOf<PageSize>(values.size ?? 'fit', ['fit', 'a4', 'letter'], 'size'),
         orientation: oneOf<Orientation>(
           values.orientation,
           ['auto', 'portrait', 'landscape'],
@@ -675,12 +707,12 @@ async function main(): Promise<void> {
 
     case 'merge': {
       const files = ordered(requireInputs(rest, 'PDFs'), values.sort)
+      const sources = await Promise.all(files.map(read))
       const out = await outputFile(
         values.out,
         beside(files[0]!, `${commonName(files)}-merged.pdf`),
         force,
       )
-      const sources = await Promise.all(files.map(read))
       const pdf = await mergePdfs(sources, files)
       await warnFormLoss(sources)
       await writeFile(out, pdf)
@@ -964,7 +996,9 @@ async function main(): Promise<void> {
     }
 
     case 'info': {
-      return inTurn(requireInputs(rest, 'PDFs'), async (input) => {
+      const files = requireInputs(rest, 'PDFs')
+      await allThere(files)
+      return inTurn(files, async (input) => {
         const file = await read(input)
         const { size } = await stat(input)
         const security = await describeSecurity(file)

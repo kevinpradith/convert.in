@@ -30,6 +30,23 @@ still change between minor versions.
   the removed image and did nothing when pressed.
 - **Ctrl-C at a password question ends the run.** With several locked files it
   has to, now that one failure no longer stops the rest.
+- **HEIC and TIFF are promised where they open.** The page took both, and
+  everywhere but in Safari each of them ended in "The source image could not be
+  decoded". The page, the guides and the documents name Safari now, and a picture
+  that will not open says what can be done about it.
+- **`-o out/` works for a single file.** The folder was taken for the name of the
+  file, so a glob that matched one picture failed with "illegal operation on a
+  directory".
+- **`resize` takes A4 when no size is given,** as the guide has always said. It
+  asked for one of its five sizes instead.
+- **A file that is not there is named in words by every command.** `images`,
+  `merge`, `split`, `sign` and `info` answered with "ENOENT: no such file or
+  directory".
+- **Every example works.** One converted `*.heic`, which the command line cannot
+  read, four stood there twice, and the Indonesian ones had run together into a
+  paragraph. The tests type all of them into a shell now.
+- **A link to `bin/convert.in.mjs` runs.** `docs/cli.md` describes one, and in a
+  fresh clone the file was not marked as a program.
 
 ### Security
 

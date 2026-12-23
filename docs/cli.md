@@ -31,7 +31,7 @@ convert.in                         # banner and the full guide
 convert.in help id                 # the same guide in Bahasa Indonesia
 
 convert.in convert photo.png --to webp     # -> photo.webp, beside the input
-convert.in convert *.heic --to jpeg -o out/
+convert.in convert *.avif --to jpeg -o out/
 convert.in convert logo.png --to webp --lossless
 convert.in images shot-*.png       # -> shot.pdf, beside the first input
 convert.in images scan-*.jpg -o scan.pdf --size a4 --margin 24
@@ -53,8 +53,9 @@ convert.in clean offer.pdf         # -> offer-clean.pdf, saying nothing
 
 `-o` is optional: without it the result is named after the input and written
 beside it. With several inputs the name comes from what they share, so
-`shot1.png … shot12.png` becomes `shot.pdf`. Nothing is overwritten without
-`--force`.
+`shot1.png … shot12.png` becomes `shot.pdf`. An `-o` that ends in a slash, or
+that names a folder, puts the results into that folder. Nothing is overwritten
+without `--force`.
 
 A file that cannot be read costs only itself: the others are written, the ones
 that failed are named at the end, and the exit code is 1. `images` and `merge`
@@ -76,8 +77,9 @@ the CLI ever sees them.
 ## Image formats
 
 `convert` reads PNG, JPEG, WebP, AVIF and JPEG XL and writes the same five. The
-browser app reads six more, GIF, BMP, TIFF, ICO, HEIC and SVG, because the only
-decoders for those are the ones a browser already ships.
+browser app reads six more, because the only decoders for those are the ones a
+browser already ships: GIF, BMP, ICO and SVG in all of them, HEIC and TIFF in
+Safari.
 
 Both surfaces run the same WebAssembly codecs, the ones
 [Squoosh](https://github.com/GoogleChromeLabs/squoosh) settled on after
