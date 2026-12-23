@@ -123,6 +123,14 @@ export async function saveAll(files: { blob: Blob; name: string }[]): Promise<vo
   }
 }
 
+/**
+ * Any picture a browser can open. The list is what the file picker offers rather
+ * than what is enforced: the file's own leading bytes decide that, since phones
+ * hand out HEIC photos named .jpg.
+ */
+export const PICTURES =
+  '.png,.jpg,.jpeg,.webp,.avif,.jxl,.gif,.bmp,.tif,.tiff,.ico,.heic,.heif,.svg'
+
 /** "holiday photos.HEIC" -> "holiday photos" */
 export function stem(name: string): string {
   return name.replace(/\.[^./\\]+$/, '') || name
@@ -132,8 +140,18 @@ export async function readBytes(file: File): Promise<Uint8Array> {
   return new Uint8Array(await file.arrayBuffer())
 }
 
-export function toBlob(bytes: Uint8Array, type: string): Blob {
+export function toBlob(bytes: Uint8Array, type = 'application/pdf'): Blob {
   return new Blob([bytes as BlobPart], { type })
+}
+
+/** What is left when these go, and with them what the browser holds for each. */
+export function without<T extends { id: string; url: string }>(items: T[], ids: string[]): T[] {
+  const gone = new Set(ids)
+  return items.filter((item) => {
+    if (!gone.has(item.id)) return true
+    URL.revokeObjectURL(item.url)
+    return false
+  })
 }
 
 export function message(error: unknown): string {

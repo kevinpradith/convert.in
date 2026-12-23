@@ -24,7 +24,7 @@
  * ./pdf-to-images.ts for why the page-level tools next door stay portable.
  */
 import { Util, type PDFDocumentProxy } from 'pdfjs-dist'
-import { canvasToBlob } from './canvas.ts'
+import { canvasToBytes } from './canvas.ts'
 import { imagesToPdf } from './images-to-pdf.ts'
 import { stripMetadata } from './pdf-metadata.ts'
 import { closeDoc, loadDoc, renderPage } from './pdf-to-images.ts'
@@ -62,10 +62,6 @@ const DEFAULT_DPI = 150
 /** Rendering above this makes a canvas no browser will allocate. */
 const MAX_DPI = 600
 
-async function bytesOf(blob: Blob): Promise<Uint8Array> {
-  return new Uint8Array(await blob.arrayBuffer())
-}
-
 /**
  * Pick the smaller of the two encodings a page can take.
  *
@@ -77,8 +73,8 @@ async function bytesOf(blob: Blob): Promise<Uint8Array> {
  */
 async function smallerOf(canvas: HTMLCanvasElement): Promise<Uint8Array> {
   const [png, jpeg] = await Promise.all([
-    canvasToBlob(canvas, 'image/png').then(bytesOf),
-    canvasToBlob(canvas, 'image/jpeg', 0.92).then(bytesOf),
+    canvasToBytes(canvas, 'image/png'),
+    canvasToBytes(canvas, 'image/jpeg', 0.92),
   ])
   return png.length <= jpeg.length ? png : jpeg
 }

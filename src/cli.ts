@@ -5,6 +5,7 @@ import { basename, dirname, extname, join, sep } from 'node:path'
 import { guide, type Lang } from './help.ts'
 import { askSecret } from './prompt.ts'
 import { cap, dim, isWsl, oneLine, tame } from './term.ts'
+import { dotted, listed } from './core/text.ts'
 import { humanSize, sizeChange } from './core/units.ts'
 import { imagesToPdf, type Orientation, type PageSize } from './core/images-to-pdf.ts'
 import { decodeImage } from './core/images-node.ts'
@@ -285,10 +286,6 @@ function bytes(value: string, flag: string): number {
   return Math.floor(amount)
 }
 
-/**
- * Page copying carries a form's widgets but not the form itself. Silently
- * breaking someone's fillable PDF is worse than a line of warning.
- */
 /** Something worth knowing that is not a reason to stop. Goes to stderr, so a
  *  redirected stdout still carries only the result. */
 function warn(text: string): void {
@@ -296,6 +293,10 @@ function warn(text: string): void {
   console.error(dim(`convert.in: ${tame(text)}`))
 }
 
+/**
+ * Page copying carries a form's widgets but not the form itself. Silently
+ * breaking someone's fillable PDF is worse than a line of warning.
+ */
 async function warnFormLoss(files: Uint8Array[], about = ''): Promise<void> {
   const anyForms = (await Promise.all(files.map(hasFormFields))).some(Boolean)
   if (anyForms) {
@@ -631,15 +632,13 @@ async function main(): Promise<void> {
           }
           return {
             bytes: result.bytes,
-            detail: [
+            detail: listed(
               `${plural(result.replaced, 'image')} re-encoded`,
-              result.skipped > 0 ? `${result.skipped} left alone` : '',
-              result.used.quality === undefined ? '' : `quality ${result.used.quality}`,
-              result.used.maxSide === undefined ? '' : `${result.used.maxSide}px wide at most`,
+              result.skipped > 0 && `${result.skipped} left alone`,
+              result.used.quality !== undefined && `quality ${result.used.quality}`,
+              result.used.maxSide !== undefined && `no side over ${result.used.maxSide}px`,
               sizeDelta(result.before, result.after),
-            ]
-              .filter(Boolean)
-              .join(', '),
+            ),
           }
         },
       )
@@ -982,14 +981,11 @@ async function main(): Promise<void> {
           const named_ = before.entries.map((entry) => entry.name)
           return {
             bytes: await stripMetadata(file),
-            detail: [
-              named_.length > 0
-                ? `${plural(named_.length, 'field')} removed (${cap(oneLine(named_.join(', ')))})`
-                : '',
-              before.xmp > 0 ? `${humanSize(before.xmp)} of XMP removed` : '',
-            ]
-              .filter(Boolean)
-              .join(', '),
+            detail: listed(
+              named_.length > 0 &&
+                `${plural(named_.length, 'field')} removed (${cap(oneLine(named_.join(', ')))})`,
+              before.xmp > 0 && `${humanSize(before.xmp)} of XMP removed`,
+            ),
           }
         },
       )
@@ -1012,21 +1008,21 @@ async function main(): Promise<void> {
         // lock rather than failing on the read.
         if (security.needsPassword) {
           const shape = partial === null ? 'encrypted, needs a password' : 'encrypted in part only'
-          console.log(`${tame(input)}  ${dim(`${humanSize(size)} · ${shape}`)}`)
+          console.log(`${tame(input)}  ${dim(dotted(humanSize(size), shape))}`)
           if (partial !== null) warn(partial)
           return
         }
         if (partial !== null) warn(`${basename(input)}: ${partial}`)
 
         const { pages, width, height } = await describe(file)
-        const inches = `${(width / 72).toFixed(2)} × ${(height / 72).toFixed(2)} in`
-        const lock = security.encrypted ? ' · encrypted, opens without a password' : ''
-        console.log(
-          `${tame(input)}  ${dim(
-            `${plural(pages, 'page')} · ${humanSize(size)} · ` +
-              `${Math.round(width)} × ${Math.round(height)} pt · ${inches}${lock}`,
-          )}`,
+        const facts = dotted(
+          plural(pages, 'page'),
+          humanSize(size),
+          `${Math.round(width)} × ${Math.round(height)} pt`,
+          `${(width / 72).toFixed(2)} × ${(height / 72).toFixed(2)} in`,
+          security.encrypted && 'encrypted, opens without a password',
         )
+        console.log(`${tame(input)}  ${dim(facts)}`)
 
         // What the file says about whoever made it. None of this shows while
         // reading the document, and a CV, a report or a leaked draft all carry

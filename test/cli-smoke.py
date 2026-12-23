@@ -12,20 +12,18 @@ Usage:
     python3 test/cli-smoke.py
 """
 
-import io
 import os
 import pathlib
 import re
 import shlex
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
-import zlib
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatch
 
+from by_hand import grey_png, pdf_file
 from pypdf import PdfReader, PdfWriter
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -83,35 +81,12 @@ def interrupted(*args):
     return os.waitstatus_to_exitcode(status), said.decode(errors='replace')
 
 
-def png(width, height, grey=90):
-    """A minimal truecolour PNG, built here so the repo carries no binaries."""
-    def chunk(kind, body):
-        return (
-            struct.pack('>I', len(body))
-            + kind
-            + body
-            + struct.pack('>I', zlib.crc32(kind + body))
-        )
-
-    header = struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
-    raw = b''.join(b'\x00' + bytes([grey, grey, grey]) * width for _ in range(height))
-    return (
-        b'\x89PNG\r\n\x1a\n'
-        + chunk(b'IHDR', header)
-        + chunk(b'IDAT', zlib.compress(raw))
-        + chunk(b'IEND', b'')
-    )
-
-
 def pages_of(path):
     return len(PdfReader(str(path)).pages)
 
 
 def outlined_pdf():
-    """A four-page document with a two-level table of contents.
-
-    Written out by hand because the point of reading it back with pypdf is that
-    nothing which produced it also read it."""
+    """A four-page document with a two-level table of contents."""
     objects = [
         b'<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>',
         b'<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 10 0 R] /Count 4 >>',
@@ -126,20 +101,7 @@ def outlined_pdf():
         b'<< /Title (Section 2.1) /Parent 8 0 R /Dest [10 0 R /XYZ 0 200 0] >>',
         b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>',
     ]
-    out = bytearray(b'%PDF-1.7\n%\xe2\xe3\xcf\xd3\n')
-    offsets = []
-    for number, body in enumerate(objects, 1):
-        offsets.append(len(out))
-        out += b'%d 0 obj\n' % number + body + b'\nendobj\n'
-    start = len(out)
-    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objects) + 1)
-    for offset in offsets:
-        out += b'%010d 00000 n \n' % offset
-    out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (
-        len(objects) + 1,
-        start,
-    )
-    return bytes(out)
+    return pdf_file(objects)
 
 
 def bookmarks_of(path):
@@ -177,7 +139,7 @@ def examples(work):
     files = work / 'files'
     files.mkdir()
     for name in ('photo', 'foto', 'logo', 'signature', 'shot', 'shot-1', 'shot-2'):
-        (files / f'{name}.png').write_bytes(png(300, 200))
+        (files / f'{name}.png').write_bytes(grey_png(300, 200))
     # One picture for *.avif, on purpose: a glob does not say how many it finds.
     run('convert', files / 'photo.png', '--to', 'avif')
     run('convert', files / 'photo.png', '--to', 'jpeg', '-o', files / 'scan-1.jpg')
@@ -268,7 +230,7 @@ def smoke(work):
     print('== images in, PDF out ==')
     # Big enough that the pages they become have room for a signature stamp.
     for index, name in enumerate(['shot1.png', 'shot2.png', 'shot10.png']):
-        (work / name).write_bytes(png(600 + index * 100, 400))
+        (work / name).write_bytes(grey_png(600 + index * 100, 400))
     code, _ = run('images', work / 'shot1.png', work / 'shot2.png', work / 'shot10.png',
                   '-o', work / 'album.pdf')
     check(code == 0 and pages_of(work / 'album.pdf') == 3, 'images makes one page per picture')
@@ -373,6 +335,17 @@ def smoke(work):
     code, said = run('compress', source, '--max-size', '5mb', '-o', work / 'under.pdf')
     check(code == 0 and 'already' in said, 'a file already under the limit is left alone')
 
+    # Taller than it is wide, as most scans are: a cap on the longer side is not
+    # one on the width.
+    (work / 'tall.png').write_bytes(grey_png(400, 600))
+    run('convert', work / 'tall.png', '--to', 'jpeg', '-o', work / 'tall.jpg')
+    run('images', work / 'tall.jpg', '-o', work / 'tall.pdf')
+    code, said = run('compress', work / 'tall.pdf', '--max-side', '300', '-o', work / 'capped.pdf')
+    [picture] = PdfReader(str(work / 'capped.pdf')).pages[0]['/Resources']['/XObject'].values()
+    inside = picture['/Width'], picture['/Height']
+    check(code == 0 and inside == (200, 300), f'--max-side caps the longer side ({inside})')
+    check('no side over 300px' in said, f'and says so ({said.strip()[-90:]!r})')
+
     print()
     print('== passwords ==')
     code, said = run('protect', source, '--open-password', 'hunter2', '-o', work / 'locked.pdf')
@@ -446,10 +419,10 @@ def smoke(work):
 
     # Two inputs whose names collide would write one file twice. Every output
     # path is worked out before the first byte is written, so this stops early.
-    (work / 'a.png').write_bytes(png(10, 10))
+    (work / 'a.png').write_bytes(grey_png(10, 10))
     nested = work / 'deep'
     nested.mkdir()
-    (nested / 'a.png').write_bytes(png(10, 10))
+    (nested / 'a.png').write_bytes(grey_png(10, 10))
     code, said = run('convert', work / 'a.png', nested / 'a.png', '--to', 'webp',
                      '-o', work / 'out', expect=1)
     check(code == 1 and 'twice' in said, 'two inputs that would collide stop before writing')
@@ -481,7 +454,7 @@ def smoke(work):
     pile = work / 'pile'
     pile.mkdir()
     for name in ['one.png', 'three.png']:
-        (pile / name).write_bytes(png(40, 30))
+        (pile / name).write_bytes(grey_png(40, 30))
     (pile / 'two.png').write_bytes(b'this is not a picture at all\n')
     pictures = [pile / 'one.png', pile / 'two.png', pile / 'three.png']
     code, said = run('convert', *pictures, '--to', 'jpeg', '-o', pile / 'jpegs', expect=1)

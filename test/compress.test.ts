@@ -229,7 +229,10 @@ test('compressing re-encodes the pictures and leaves everything else alone', asy
   const again = await compressPdf(smaller.bytes, { quality: 95 })
   assert.deepEqual([again.replaced, again.skipped], [0, 0])
 
-  await assert.rejects(compressPdf(scan, { quality: 0 }), /1 to 100/)
+  const plain = await PDFDocument.create()
+  plain.addPage()
+  // Said about any document, not only about one that has a picture in it.
+  await assert.rejects(compressPdf(await plain.save(), { quality: 0 }), /1 to 100/)
   await assert.rejects(compressPdf(scan, { maxSide: 0 }), /1 or more/)
 })
 
