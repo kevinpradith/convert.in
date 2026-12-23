@@ -101,6 +101,19 @@ still change between minor versions.
   other commands take it. The README is a quarter of its length now, `docs/cli.md` has
   every command with every flag, and the tests compare both guides and that file
   with what the program really accepts.
+- **Download gives only what is on the screen.** In Redact, Stamp, Sign and
+  Protect a finished file stayed on offer when something was changed after it was
+  made, so a black box drawn then was on the screen and not in the file, and a
+  password typed then did not open it. Every change takes the finished files
+  back now and stops a run that is still going, in every tool.
+- **A tool shows the document it works on.** With a second PDF dropped while the
+  first was still being read, Redact could show the pages of one and hand over
+  the other, PDF to images went on with the wrong one, Stamp and Sign offered the
+  pages of one for both, and Organize could put the second in front of the first.
+  Clear stops the reading as well, so cleared pages no longer turn up afterwards.
+- **An empty pad is not a signature.** Switching Sign to a picture and back, or
+  clearing it and opening another file, brought up a blank pad that still counted
+  as drawn on, and the PDF came out without a signature and without a word.
 
 ### Security
 

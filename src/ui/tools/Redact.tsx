@@ -1,8 +1,7 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { findText, redactPdf, type RedactionBox } from '../../core/pdf-redact.ts'
-import { closeDoc, loadDoc, renderThumbnail } from '../../core/pdf-to-images.ts'
 import { humanSize } from '../../core/units.ts'
-import { useBatch } from '../batch.tsx'
+import { useBatch, useForgetOnChange } from '../batch.tsx'
 import { FilePicker } from '../Dropzone.tsx'
 import { Spacer, Workspace } from '../Workspace.tsx'
 import {
@@ -16,7 +15,9 @@ import {
   cx,
 } from '../kit.tsx'
 import { useT } from '../i18n.ts'
-import { message, newId, stem, toBlob } from '../files.ts'
+import { stem, toBlob } from '../files.ts'
+import { useJob } from '../job.ts'
+import { usePages, type Page } from '../pages.ts'
 
 const ACCEPT = '.pdf'
 
@@ -32,13 +33,6 @@ const RESOLUTIONS = ['150', '300']
 /** Below this a drag is a click that missed, not a rectangle. */
 const MINIMUM_DRAG = 0.004
 
-interface Preview {
-  id: string
-  /** 1-based, matching what the page is called everywhere a person sees it. */
-  number: number
-  url: string
-}
-
 /**
  * Redact PDF: black out what should not be there, and remove it rather than
  * cover it.
@@ -52,84 +46,52 @@ interface Preview {
 export function Redact() {
   const t = useT()
   const batch = useBatch()
-  const [previews, setPreviews] = useState<Preview[]>([])
+  const previews = usePages(batch.only, batch.setError, PREVIEW_PX)
+  const searching = useJob(batch.setError)
   const [boxes, setBoxes] = useState<RedactionBox[]>([])
   const [query, setQuery] = useState('')
   const [found, setFound] = useState<number | null>(null)
   const [dpi, setDpi] = useState('150')
+  useForgetOnChange(batch, [boxes, dpi])
 
-  function forgetPreviews() {
-    for (const page of previews) URL.revokeObjectURL(page.url)
-    setPreviews([])
+  const busy = previews.busy ?? searching.busy ?? batch.busy
+
+  function clear() {
+    batch.clear()
+    searching.stop()
     setBoxes([])
     setFound(null)
   }
 
-  function clear() {
-    batch.clear()
-    forgetPreviews()
-  }
-
-  async function open(files: File[]) {
+  function open(files: File[]) {
     // One document at a time, and the one before it goes. A rectangle is drawn
     // on a particular page of a particular file, so a second document has
     // nothing to inherit: leaving the first loaded meant the previews showed
     // one file while the search read another and the run redacted both.
-    batch.clear()
-    forgetPreviews()
-    const added = await batch.add(files.slice(0, 1))
-    if (!added[0]) return
-    batch.setBusy(t.redact.reading)
-    try {
-      const doc = await loadDoc(added[0].bytes)
-      try {
-        const rendered: Preview[] = []
-        for (let number = 1; number <= doc.numPages; number++) {
-          batch.setBusy(t.progress(number, doc.numPages))
-          rendered.push({
-            id: newId(),
-            number,
-            url: await renderThumbnail(doc, number, PREVIEW_PX),
-          })
-        }
-        // Revoked inside the setter rather than beforehand, so a second file
-        // dropped while the first is still rendering cannot leave a list of
-        // object URLs behind that nothing will ever release.
-        setPreviews((previous) => {
-          for (const page of previous) URL.revokeObjectURL(page.url)
-          return rendered
-        })
-      } finally {
-        await closeDoc(doc)
-      }
-    } catch (failure) {
-      batch.setError(message(failure))
-    } finally {
-      batch.setBusy(null)
-    }
+    clear()
+    void batch.add(files.slice(0, 1))
   }
 
   async function search() {
-    const item = batch.items[0]
-    if (!item || query.trim() === '') return
-    batch.setBusy(t.redact.searching)
-    try {
+    const item = batch.only
+    // Asked again here, because Enter gets past a button that is disabled.
+    if (!item || busy !== null || query.trim() === '') return
+    await searching.start(t.redact.searching, async () => {
       const matches = await findText(item.bytes, query)
-      setBoxes((previous) => [...previous, ...matches])
-      setFound(matches.length)
-    } catch (failure) {
-      batch.setError(message(failure))
-    } finally {
-      batch.setBusy(null)
-    }
+      return () => {
+        // Nothing found is nothing changed, and a finished file stays.
+        if (matches.length > 0) setBoxes((previous) => [...previous, ...matches])
+        setFound(matches.length)
+      }
+    })
   }
 
   async function run() {
-    await batch.run(async (item) => {
+    await batch.run(async (item, say) => {
       const bytes = await redactPdf(item.bytes, {
         boxes,
         dpi: Number(dpi),
-        onPage: (done, total) => batch.setBusy(t.progress(done, total)),
+        onPage: (done, total) => say(t.progress(done, total)),
       })
       return {
         result: {
@@ -148,9 +110,9 @@ export function Redact() {
     <Workspace
       title={t.tools.redact.label}
       accept={ACCEPT}
-      onFiles={(files) => void open(files)}
+      onFiles={open}
       error={batch.error}
-      busy={batch.busy}
+      busy={busy}
       empty={
         loaded
           ? undefined
@@ -159,7 +121,7 @@ export function Redact() {
       toolbar={
         loaded ? (
           <>
-            <FilePicker accept={ACCEPT} onFiles={(files) => void open(files)}>
+            <FilePicker accept={ACCEPT} onFiles={open}>
               <Button>
                 <PlusIcon />
                 {t.redact.replace}
@@ -198,10 +160,7 @@ export function Redact() {
                 className="w-[160px]"
               />
             </Field>
-            <Button
-              onClick={() => void search()}
-              disabled={batch.busy !== null || query.trim() === ''}
-            >
+            <Button onClick={() => void search()} disabled={busy !== null || query.trim() === ''}>
               {t.redact.addMatches}
             </Button>
             {found !== null && (
@@ -229,8 +188,8 @@ export function Redact() {
                 {t.batch.download(batch.results.length)}
               </Button>
             )}
-            <Button variant="primary" onClick={() => void run()} disabled={batch.busy !== null}>
-              {batch.busy ?? t.redact.run}
+            <Button variant="primary" onClick={() => void run()} disabled={busy !== null}>
+              {busy ?? t.redact.run}
             </Button>
           </>
         ) : undefined
@@ -241,7 +200,7 @@ export function Redact() {
           <p className="bg-fill text-body rounded-card px-3 py-2 leading-relaxed">
             {t.redact.notice}
           </p>
-          {previews.map((page) => (
+          {previews.pages.map((page) => (
             <PageSheet
               key={page.id}
               page={page}
@@ -269,7 +228,7 @@ function PageSheet({
   onAdd,
   onRemove,
 }: {
-  page: Preview
+  page: Page
   boxes: RedactionBox[]
   onAdd: (box: RedactionBox) => void
   onRemove: (box: RedactionBox) => void

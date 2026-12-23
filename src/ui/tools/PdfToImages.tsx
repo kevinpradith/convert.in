@@ -1,65 +1,45 @@
 import { useState } from 'react'
-import { closeDoc, loadDoc, pdfToImages, renderThumbnail } from '../../core/pdf-to-images.ts'
+import { pdfToImages } from '../../core/pdf-to-images.ts'
+import { useBatch } from '../batch.tsx'
 import { FilePicker } from '../Dropzone.tsx'
 import { PageGrid, type Tile } from '../PageGrid.tsx'
 import { RangeSelect } from '../RangeSelect.tsx'
 import { Spacer, Workspace } from '../Workspace.tsx'
 import { Button, DownloadIcon, ExportIcon, Field, PlusIcon, Segmented } from '../kit.tsx'
 import { useT } from '../i18n.ts'
-import { message, newId, numbered, readBytes, saveAll, stem, useOnce } from '../files.ts'
+import { numbered, saveAll, stem } from '../files.ts'
+import { useJob } from '../job.ts'
+import { usePages } from '../pages.ts'
 
 const ACCEPT = '.pdf'
 
 type Format = 'image/png' | 'image/jpeg'
 
-interface Loaded {
-  name: string
-  bytes: Uint8Array
-  pages: { id: string; number: number; url: string }[]
-}
-
 export function PdfToImages() {
   const t = useT()
+  const batch = useBatch()
+  const { pages, busy: drawing } = usePages(batch.only, batch.setError)
   // Two clicks inside one frame both reach the handler, and this one saves a
   // file per page: a double click on a forty-page export asks for eighty.
-  const once = useOnce()
-  const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const exporting = useJob(batch.setError)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [format, setFormat] = useState<Format>('image/png')
   const [scale, setScale] = useState('2')
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
 
-  function clear() {
-    for (const page of loaded?.pages ?? []) URL.revokeObjectURL(page.url)
-    setLoaded(null)
-    setSelected(new Set())
-  }
+  const busy = drawing ?? exporting.busy
+  // Only the document with its pages: until they are drawn there is nothing to
+  // pick from, and the window says how far along it is.
+  const loaded = pages.length > 0 ? batch.only : undefined
+  // Asked of the pages that are there rather than of the selection, which still
+  // names those of a document that has gone.
+  const picked = pages.filter((page) => selected.has(page.id))
+  const chosen = picked.length > 0 ? picked : pages
+  const all = picked.length === pages.length
 
-  async function open(files: File[]) {
-    const file = files[0]
-    if (!file) return
-    clear()
-    setError(null)
-    setBusy(t.export.reading)
-    try {
-      const bytes = await readBytes(file)
-      const doc = await loadDoc(bytes)
-      try {
-        const pages = []
-        for (let number = 1; number <= doc.numPages; number++) {
-          setBusy(t.progress(number, doc.numPages))
-          pages.push({ id: newId(), number, url: await renderThumbnail(doc, number) })
-        }
-        setLoaded({ name: file.name, bytes, pages })
-      } finally {
-        await closeDoc(doc)
-      }
-    } catch (failure) {
-      setError(message(failure))
-    } finally {
-      setBusy(null)
-    }
+  function open(files: File[]) {
+    // One document at a time, and the one before it goes.
+    batch.clear()
+    void batch.add(files.slice(0, 1))
   }
 
   function toggle(id: string) {
@@ -72,48 +52,37 @@ export function PdfToImages() {
 
   async function exportImages() {
     if (!loaded) return
-    await once(async () => {
-      setBusy(t.export.rendering)
-      setError(null)
-      try {
-        const chosen =
-          selected.size > 0 ? loaded.pages.filter((page) => selected.has(page.id)) : loaded.pages
-        const images = await pdfToImages(loaded.bytes, {
-          scale: Number(scale),
-          type: format,
-          pages: chosen.map((page) => page.number),
-          onPage: (done, total) => setBusy(t.progress(done, total)),
-        })
-        const extension = format === 'image/png' ? 'png' : 'jpg'
-        const base = stem(loaded.name)
-        await saveAll(
-          images.map((blob, index) => ({
-            blob,
-            name: `${numbered(base, index, images.length)}.${extension}`,
-          })),
-        )
-      } catch (failure) {
-        setError(message(failure))
-      } finally {
-        setBusy(null)
-      }
+    batch.setError(null)
+    await exporting.start(t.export.rendering, async ({ say }) => {
+      const images = await pdfToImages(loaded.bytes, {
+        scale: Number(scale),
+        type: format,
+        pages: chosen.map((page) => page.number),
+        onPage: (done, total) => say(t.progress(done, total)),
+      })
+      const extension = format === 'image/png' ? 'png' : 'jpg'
+      const base = stem(loaded.name)
+      await saveAll(
+        images.map((blob, index) => ({
+          blob,
+          name: `${numbered(base, index, images.length)}.${extension}`,
+        })),
+      )
     })
   }
 
-  const tiles: Tile[] = (loaded?.pages ?? []).map((page) => ({
+  const tiles: Tile[] = pages.map((page) => ({
     id: page.id,
     url: page.url,
     caption: t.export.pageLabel(page.number),
   }))
-
-  const count = selected.size > 0 ? selected.size : (loaded?.pages.length ?? 0)
 
   return (
     <Workspace
       title={t.tools.export.label}
       accept={ACCEPT}
       onFiles={open}
-      error={error}
+      error={batch.error}
       busy={busy}
       empty={
         loaded
@@ -130,26 +99,20 @@ export function PdfToImages() {
               </Button>
             </FilePicker>
             <span className="text-muted text-body hidden truncate sm:inline">
-              {loaded.name} · {t.export.pages(loaded.pages.length)}
+              {loaded.name} · {t.export.pages(pages.length)}
             </span>
             <Spacer />
             <RangeSelect
-              total={loaded.pages.length}
-              onSelect={(indices) => setSelected(new Set(indices.map((i) => loaded.pages[i]!.id)))}
+              total={pages.length}
+              onSelect={(indices) => setSelected(new Set(indices.map((i) => pages[i]!.id)))}
             />
             <Button
               variant="ghost"
-              onClick={() =>
-                setSelected(
-                  selected.size === loaded.pages.length
-                    ? new Set()
-                    : new Set(loaded.pages.map((page) => page.id)),
-                )
-              }
+              onClick={() => setSelected(all ? new Set() : new Set(pages.map((page) => page.id)))}
             >
-              {selected.size === loaded.pages.length ? t.deselectAll : t.selectAll}
+              {all ? t.deselectAll : t.selectAll}
             </Button>
-            <Button variant="ghost" onClick={clear}>
+            <Button variant="ghost" onClick={batch.clear}>
               {t.clear}
             </Button>
           </>
@@ -191,7 +154,7 @@ export function PdfToImages() {
               disabled={busy !== null}
             >
               <DownloadIcon />
-              {busy ?? t.export.save(count)}
+              {busy ?? t.export.save(chosen.length)}
             </Button>
           </>
         ) : undefined
