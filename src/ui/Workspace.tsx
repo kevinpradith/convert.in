@@ -199,7 +199,7 @@ export function Workspace({
             // only place a tool ever says something went wrong.
             <p
               role="alert"
-              className="bg-fill text-ink text-footnote mb-2 rounded-inner px-2.5 py-1.5"
+              className="bg-fill text-ink text-footnote mb-2 rounded-inner px-2.5 py-1.5 whitespace-pre-line"
             >
               {error}
             </p>

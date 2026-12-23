@@ -9,6 +9,7 @@ import {
 } from '@cantoo/pdf-lib'
 import { carryOutline } from './pdf-outline.ts'
 import { openPdf } from './pdf-security.ts'
+import { eachFile } from './pile.ts'
 
 /** Page indices here are 0-based; the ranges people type are 1-based. */
 
@@ -184,16 +185,24 @@ export async function assemblePages(sources: Uint8Array[], picks: PagePick[]): P
   return out.save()
 }
 
-/** Concatenate whole PDFs in the order given. */
-export async function mergePdfs(files: Uint8Array[]): Promise<Uint8Array> {
+/**
+ * Concatenate whole PDFs in the order given. `names` is what to call each one
+ * when it is the one that will not open.
+ */
+export async function mergePdfs(files: Uint8Array[], names: string[] = []): Promise<Uint8Array> {
   if (files.length === 0) throw new Error('no PDFs given')
-  const counts = await Promise.all(files.map(pageCount))
-  return assemblePages(
+  const picks: PagePick[] = []
+  const failed = await eachFile(
     files,
-    counts.flatMap((count, source) =>
-      Array.from({ length: count }, (_, page) => ({ source, page })),
-    ),
+    (_, source) => names[source] ?? `PDF ${source + 1}`,
+    async (file, source) => {
+      const count = await pageCount(file)
+      for (let page = 0; page < count; page++) picks.push({ source, page })
+    },
   )
+  // All of them or none: a document with a chapter missing looks finished.
+  if (failed !== null) throw new Error(failed)
+  return assemblePages(files, picks)
 }
 
 /**

@@ -80,6 +80,10 @@ MANY FILES AT ONCE
   before the first one is written, so a batch that would overwrite something, or
   give two files the same name, stops before it has done half the job.
 
+  A file that cannot be read costs only itself. The others are written, the ones
+  that failed are named at the end, and the exit code is 1. images and merge
+  write every file into one document or none of them.
+
   Where a command takes a word after the file, name it with the flag instead and
   every word is a file: --pages for select, --text for watermark, --by for
   rotate, --signature for sign.
@@ -450,6 +454,10 @@ BANYAK BERKAS SEKALIGUS
   hasil dihitung sebelum berkas pertama ditulis, jadi kumpulan yang akan menimpa
   sesuatu, atau memberi dua berkas nama yang sama, berhenti sebelum separuh
   pekerjaannya terlanjur jalan.
+
+  Berkas yang tidak bisa dibaca tidak menggagalkan yang lain. Sisanya tetap
+  ditulis, yang gagal disebut namanya di akhir, dan kode keluarnya 1. images dan
+  merge menulis semuanya ke satu dokumen atau tidak sama sekali.
 
   Untuk perintah yang minta satu kata setelah berkas, sebut lewat flag supaya
   semua kata dihitung sebagai berkas: --pages untuk select, --text untuk

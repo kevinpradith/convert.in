@@ -68,6 +68,7 @@ import {
   watermarkPdf,
 } from '../src/core/pdf-stamp.ts'
 import { isMirrored, readImageMeta, turnFor } from '../src/core/image-meta.ts'
+import { eachFile } from '../src/core/pile.ts'
 import { humanSize, sizeChange } from '../src/core/units.ts'
 import { numbered, safeName, stem } from '../src/ui/files.ts'
 import { matching } from '../src/ui/Dropzone.tsx'
@@ -1067,6 +1068,57 @@ test('mergePdfs concatenates in the order given', async () => {
   assert.equal(await pageCount(merged), 5)
   assert.deepEqual(await widths(merged), [100, 101, 100, 101, 102])
   await assert.rejects(() => mergePdfs([]), /no PDFs given/)
+})
+
+test('a file that fails costs only itself, and is named', async () => {
+  const name = (file: string) => file
+  const order: string[] = []
+  const said = await eachFile(['a', 'b', 'c', 'd', 'e'], name, async (file, index) => {
+    order.push(`${file}${index} starts`)
+    await new Promise((resolve) => setTimeout(resolve, 1))
+    order.push(`${file} ends`)
+    if (file === 'b' || file === 'd') throw new Error('No PDF header found')
+    if (file === 'c') throw new Error('something else')
+  })
+  assert.deepEqual(
+    order,
+    ['a', 'b', 'c', 'd', 'e'].flatMap((file, index) => [`${file}${index} starts`, `${file} ends`]),
+    'every file has its turn, and they take turns',
+  )
+  // One line per reason, in the words the rest of the app uses.
+  assert.equal(said, 'b, d: this file is not a PDF\n  c: something else')
+
+  const refuse = async () => {
+    throw new Error('something else')
+  }
+  assert.equal(await eachFile(['a'], name, refuse), 'something else', 'one alone needs no name')
+  assert.equal(await eachFile(['a', 'b'], name, async () => {}), null)
+})
+
+test('a document made of many files names every one it could not use', async () => {
+  const junk = new TextEncoder().encode('neither a picture nor a document')
+  const pictures = [makePng(4, 4), junk, makePng(4, 4), junk]
+  await assert.rejects(
+    () => imagesToPdf(pictures, { names: ['a.png', 'b.png', 'c.png', 'd.png'] }),
+    {
+      message: 'b.png, d.png: this file is not an image',
+    },
+  )
+  await assert.rejects(() => imagesToPdf(pictures), {
+    message: 'image 2, image 4: this file is not an image',
+  })
+
+  const locked = await protectPdf(await makePdf(1), { openPassword: 'secret' })
+  await assert.rejects(
+    async () => mergePdfs([await makePdf(1), locked, junk], ['a.pdf', 'b.pdf', 'c.pdf']),
+    {
+      message:
+        'b.pdf: this PDF is password protected: unlock it first\n  c.pdf: this file is not a PDF',
+    },
+  )
+  await assert.rejects(async () => mergePdfs([await makePdf(1), junk]), {
+    message: 'PDF 2: this file is not a PDF',
+  })
 })
 
 test('selectPages reorders, extracts and duplicates', async () => {
