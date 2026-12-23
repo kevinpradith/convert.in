@@ -114,6 +114,11 @@ still change between minor versions.
 - **An empty pad is not a signature.** Switching Sign to a picture and back, or
   clearing it and opening another file, brought up a blank pad that still counted
   as drawn on, and the PDF came out without a signature and without a word.
+- **Three small things that differed between the tools.** The box for allowed
+  changes in Protect had no name for a screen reader, Clear in Images to PDF left
+  the message about a failed picture standing, and `compress` said "wide at most"
+  about a limit that holds for the longer side, which in most scans is the
+  height.
 
 ### Security
 

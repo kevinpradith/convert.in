@@ -8,3 +8,11 @@
 export function start(text: string, length: number): string {
   return text.slice(0, length).replace(/[\ud800-\udbff]$/, '')
 }
+
+type Part = string | false | undefined
+
+/** The parts there are, in one line with a comma between them. */
+export const listed = (...parts: Part[]): string => parts.filter(Boolean).join(', ')
+
+/** The same with a middle dot. */
+export const dotted = (...parts: Part[]): string => parts.filter(Boolean).join(' · ')

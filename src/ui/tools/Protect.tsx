@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react'
+import { useState } from 'react'
 import {
   caveat,
   describeSecurity,
@@ -8,24 +8,17 @@ import {
   type PrintingLevel,
   type Security,
 } from '../../core/pdf-security.ts'
-import { humanSize } from '../../core/units.ts'
-import { FileList, useBatch, useForgetOnChange, type Item } from '../batch.tsx'
-import { FilePicker } from '../Dropzone.tsx'
-import { Spacer, Workspace } from '../Workspace.tsx'
 import {
-  Button,
-  DownloadIcon,
-  Field,
-  LockIcon,
-  PlusIcon,
-  Segmented,
-  Select,
-  TextInput,
-} from '../kit.tsx'
+  BatchWorkspace,
+  Download,
+  FileList,
+  pdfOf,
+  useBatch,
+  useForgetOnChange,
+  type Item,
+} from '../batch.tsx'
+import { Button, Field, Notice, Segmented, Select, TextInput, Toggle } from '../kit.tsx'
 import { useT } from '../i18n.ts'
-import { stem, toBlob } from '../files.ts'
-
-const ACCEPT = '.pdf'
 
 export function Protect() {
   const t = useT()
@@ -45,8 +38,8 @@ export function Protect() {
    * empties the fields, and that must not take its own files along.
    */
   function typed(change: (password: string) => void) {
-    return (event: ChangeEvent<HTMLInputElement>) => {
-      change(event.target.value)
+    return (password: string) => {
+      change(password)
       batch.forget()
     }
   }
@@ -78,26 +71,18 @@ export function Protect() {
     setLocks((previous) => ({ ...previous, ...found }))
   }
 
-  async function run(work: (item: Item) => Promise<Uint8Array>, suffix: string) {
-    const finished = await batch.run(async (item) => {
-      const bytes = await work(item)
-      return {
-        result: {
-          blob: toBlob(bytes, 'application/pdf'),
-          name: `${stem(item.name)}-${suffix}.pdf`,
-          size: bytes.length,
-        },
-        note: `${t.batch.done} · ${humanSize(bytes.length)}`,
-      }
-    }, t.protect.working)
+  async function run(work: (item: Item) => Promise<Uint8Array>, what: string) {
+    const finished = await batch.run(
+      async (item) => ({ result: pdfOf(item, what, await work(item)) }),
+      t.working,
+    )
     // The bytes are made by now, so the secrets that made them can go. After a
     // run that was stopped the fields hold what was typed since.
     if (finished) forgetSecrets()
   }
 
-  const loaded = batch.items.length > 0
   const needsPassword = batch.items.filter((item) => locks[item.id]?.needsPassword === true)
-  const locked = loaded && needsPassword.length === batch.items.length
+  const locked = needsPassword.length === batch.items.length
   // Locking and unlocking are opposite operations, and a pile holding both
   // cannot be one button.
   const mixed = needsPassword.length > 0 && needsPassword.length < batch.items.length
@@ -109,197 +94,158 @@ export function Protect() {
   const limitation = caveat({ openPassword, printing, changes, copying })
 
   return (
-    <Workspace
-      title={t.tools.protect.label}
-      accept={ACCEPT}
-      onFiles={(files) => void open(files)}
-      error={batch.error}
-      busy={batch.busy}
-      empty={
-        loaded
-          ? undefined
-          : { icon: <LockIcon />, title: t.protect.emptyTitle, hint: t.protect.emptyHint }
-      }
-      toolbar={
-        loaded ? (
+    <BatchWorkspace
+      tool="protect"
+      batch={batch}
+      onFiles={open}
+      controls={<Download batch={batch} />}
+      onClear={clear}
+    >
+      <div className="mx-auto flex max-w-[560px] flex-col gap-5 p-5 sm:p-8">
+        <Notice>
+          {mixed
+            ? t.batch.mixedLocks
+            : locked
+              ? t.protect.lockedNotice
+              : anyRestricted
+                ? t.protect.restrictedNotice
+                : t.protect.cipher}
+        </Notice>
+
+        {partlyOpen.length > 0 && (
+          <p
+            role="alert"
+            className="text-body border-line rounded-card border px-3 py-2 leading-relaxed"
+          >
+            {t.protect.partlyOpen(partlyOpen.map((item) => item.name).join(', '))}
+          </p>
+        )}
+
+        {!mixed && locked && (
           <>
-            <FilePicker accept={ACCEPT} onFiles={(files) => void open(files)}>
-              <Button>
-                <PlusIcon />
-                {t.batch.add}
-              </Button>
-            </FilePicker>
-            <span className="text-muted text-body hidden truncate sm:inline">
-              {t.batch.count(batch.items.length)}
-            </span>
-            <Spacer />
-            {batch.results.length > 0 && (
-              <Button onClick={() => void batch.download()}>
-                <DownloadIcon />
-                {t.batch.download(batch.results.length)}
-              </Button>
-            )}
-            <Button variant="ghost" onClick={clear}>
-              {t.clear}
+            <Password
+              label={t.protect.password}
+              autoComplete="off"
+              value={password}
+              onChange={typed(setPassword)}
+            />
+            <Button
+              variant="primary"
+              className="self-start"
+              disabled={batch.busy !== null || password === ''}
+              onClick={() => void run((item) => unlockPdf(item.bytes, password), 'unlocked')}
+            >
+              {batch.busy ?? t.protect.unlock}
             </Button>
           </>
-        ) : undefined
-      }
-    >
-      {loaded && (
-        <div className="mx-auto flex max-w-[560px] flex-col gap-5 p-5 sm:p-8">
-          <p className="bg-fill text-body rounded-card px-3 py-2 leading-relaxed">
-            {mixed
-              ? t.batch.mixedLocks
-              : locked
-                ? t.protect.lockedNotice
-                : anyRestricted
-                  ? t.protect.restrictedNotice
-                  : t.protect.cipher}
-          </p>
+        )}
 
-          {partlyOpen.length > 0 && (
-            <p
-              role="alert"
-              className="text-body border-line rounded-card border px-3 py-2 leading-relaxed"
-            >
-              {t.protect.partlyOpen(partlyOpen.map((item) => item.name).join(', '))}
+        {!mixed && !locked && (
+          <>
+            <Password
+              label={t.protect.openPassword}
+              value={openPassword}
+              onChange={typed(setOpenPassword)}
+            />
+            <span className="text-caption text-muted -mt-3.5">{t.protect.openHint}</span>
+
+            <Password
+              label={t.protect.permissionsPassword}
+              value={permissionsPassword}
+              onChange={typed(setPermissionsPassword)}
+            />
+            <span className="text-caption text-muted -mt-3.5">{t.protect.permissionsHint}</span>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+              <Field label={t.protect.printing}>
+                <Segmented
+                  value={printing}
+                  onChange={setPrinting}
+                  options={[
+                    { value: 'none', label: t.protect.printingNone },
+                    { value: 'low', label: t.protect.printingLow },
+                    { value: 'high', label: t.protect.printingHigh },
+                  ]}
+                />
+              </Field>
+              <Field label={t.protect.changes}>
+                <Select
+                  value={changes}
+                  onChange={setChanges}
+                  options={[
+                    { value: 'none', label: t.protect.changesNone },
+                    { value: 'assembly', label: t.protect.changesAssembly },
+                    { value: 'forms', label: t.protect.changesForms },
+                    { value: 'comments', label: t.protect.changesComments },
+                    { value: 'any', label: t.protect.changesAny },
+                  ]}
+                />
+              </Field>
+            </div>
+
+            <Toggle label={t.protect.copying} checked={copying} onChange={setCopying} />
+
+            {/* What the settings above are actually worth, recomputed as they
+                change. A fixed footnote would be read once and stop meaning
+                anything; this sharpens the moment a restriction is switched on,
+                which is the moment the difference matters. */}
+            <p className="text-caption text-muted max-w-[52ch] leading-[1.5]">
+              {limitation === 'opensToAnyone'
+                ? t.protect.restrictionsOpenToAnyone
+                : limitation === 'liftableByReader'
+                  ? t.protect.restrictionsLiftable
+                  : t.protect.restrictionsNote}
             </p>
-          )}
 
-          {!mixed && locked && (
-            <>
-              <label className="flex flex-col gap-1.5">
-                <span className="text-caption text-muted font-medium tracking-wide uppercase">
-                  {t.protect.password}
-                </span>
-                <TextInput
-                  type="password"
-                  autoComplete="off"
-                  value={password}
-                  onChange={typed(setPassword)}
-                />
-              </label>
-              <Button
-                variant="primary"
-                className="self-start"
-                disabled={batch.busy !== null || password === ''}
-                onClick={() => void run((item) => unlockPdf(item.bytes, password), 'unlocked')}
-              >
-                {batch.busy ?? t.protect.unlock}
-              </Button>
-            </>
-          )}
+            <Button
+              variant="primary"
+              className="self-start"
+              disabled={batch.busy !== null || (openPassword === '' && permissionsPassword === '')}
+              onClick={() =>
+                void run(
+                  (item) =>
+                    protectPdf(item.bytes, {
+                      openPassword: openPassword || undefined,
+                      permissionsPassword: permissionsPassword || undefined,
+                      printing,
+                      changes,
+                      copying,
+                      // A file that is already encrypted has to be opened
+                      // before it can be locked again, and one that opens
+                      // without a prompt opens with an empty password.
+                      currentPassword: locks[item.id]?.encrypted === true ? '' : undefined,
+                    }),
+                  'protected',
+                )
+              }
+            >
+              {batch.busy ?? t.protect.lock}
+            </Button>
+          </>
+        )}
 
-          {!mixed && !locked && (
-            <>
-              <label className="flex flex-col gap-1.5">
-                <span className="text-caption text-muted font-medium tracking-wide uppercase">
-                  {t.protect.openPassword}
-                </span>
-                <TextInput
-                  type="password"
-                  autoComplete="new-password"
-                  value={openPassword}
-                  onChange={typed(setOpenPassword)}
-                />
-              </label>
-              <span className="text-caption text-muted -mt-3.5">{t.protect.openHint}</span>
+        <FileList batch={batch} className="" />
+      </div>
+    </BatchWorkspace>
+  )
+}
 
-              <label className="flex flex-col gap-1.5">
-                <span className="text-caption text-muted font-medium tracking-wide uppercase">
-                  {t.protect.permissionsPassword}
-                </span>
-                <TextInput
-                  type="password"
-                  autoComplete="new-password"
-                  value={permissionsPassword}
-                  onChange={typed(setPermissionsPassword)}
-                />
-              </label>
-              <span className="text-caption text-muted -mt-3.5">{t.protect.permissionsHint}</span>
-
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-                <Field label={t.protect.printing}>
-                  <Segmented
-                    label={t.protect.printing}
-                    value={printing}
-                    onChange={setPrinting}
-                    options={[
-                      { value: 'none', label: t.protect.printingNone },
-                      { value: 'low', label: t.protect.printingLow },
-                      { value: 'high', label: t.protect.printingHigh },
-                    ]}
-                  />
-                </Field>
-                <Field label={t.protect.changes}>
-                  <Select
-                    value={changes}
-                    onChange={(event) => setChanges(event.target.value as ChangesLevel)}
-                  >
-                    <option value="none">{t.protect.changesNone}</option>
-                    <option value="assembly">{t.protect.changesAssembly}</option>
-                    <option value="forms">{t.protect.changesForms}</option>
-                    <option value="comments">{t.protect.changesComments}</option>
-                    <option value="any">{t.protect.changesAny}</option>
-                  </Select>
-                </Field>
-              </div>
-
-              <label className="text-body flex min-h-6 items-center gap-2 touch:min-h-11">
-                <input
-                  type="checkbox"
-                  checked={copying}
-                  onChange={(event) => setCopying(event.target.checked)}
-                  className="accent-ink h-4 w-4"
-                />
-                {t.protect.copying}
-              </label>
-
-              {/* What the settings above are actually worth, recomputed as they
-                  change. A fixed footnote would be read once and stop meaning
-                  anything; this sharpens the moment a restriction is switched on,
-                  which is the moment the difference matters. */}
-              <p className="text-caption text-muted max-w-[52ch] leading-[1.5]">
-                {limitation === 'opensToAnyone'
-                  ? t.protect.restrictionsOpenToAnyone
-                  : limitation === 'liftableByReader'
-                    ? t.protect.restrictionsLiftable
-                    : t.protect.restrictionsNote}
-              </p>
-
-              <Button
-                variant="primary"
-                className="self-start"
-                disabled={
-                  batch.busy !== null || (openPassword === '' && permissionsPassword === '')
-                }
-                onClick={() =>
-                  void run(
-                    (item) =>
-                      protectPdf(item.bytes, {
-                        openPassword: openPassword || undefined,
-                        permissionsPassword: permissionsPassword || undefined,
-                        printing,
-                        changes,
-                        copying,
-                        // A file that is already encrypted has to be opened
-                        // before it can be locked again, and one that opens
-                        // without a prompt opens with an empty password.
-                        currentPassword: locks[item.id]?.encrypted === true ? '' : undefined,
-                      }),
-                    'protected',
-                  )
-                }
-              >
-                {batch.busy ?? t.protect.lock}
-              </Button>
-            </>
-          )}
-
-          <FileList items={batch.items} onRemove={batch.remove} className="" />
-        </div>
-      )}
-    </Workspace>
+/** One box under one caption, so here the caption is a real <label>. */
+function Password({
+  label,
+  value,
+  onChange,
+  autoComplete = 'new-password',
+}: {
+  label: string
+  value: string
+  onChange: (password: string) => void
+  autoComplete?: 'off' | 'new-password'
+}) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="text-caption text-muted font-medium tracking-wide uppercase">{label}</span>
+      <TextInput type="password" autoComplete={autoComplete} value={value} onChange={onChange} />
+    </label>
   )
 }

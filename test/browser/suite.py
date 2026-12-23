@@ -27,6 +27,9 @@ from playwright.sync_api import TimeoutError, sync_playwright
 from pypdf import PdfReader, PdfWriter
 from pypdf._encryption import PasswordType
 
+sys.path.insert(0, str(pathlib.Path(__file__).parents[1]))
+from by_hand import grey_png, pdf_file, png_file  # noqa: E402
+
 DIST = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else 'dist')
 FIXTURES = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else 'fixtures')
 PORT = 8931
@@ -77,25 +80,6 @@ def serve(directory, headers):
 # fixtures the browser needs and the Node suite does not
 
 
-def png_file(width, height, kind, raw, more=b''):
-    """The chunks of a PNG around rows that already carry their filter byte."""
-    def chunk(name, body):
-        return (
-            struct.pack('>I', len(body))
-            + name
-            + body
-            + struct.pack('>I', zlib.crc32(name + body))
-        )
-
-    return (
-        b'\x89PNG\r\n\x1a\n'
-        + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, kind, 0, 0, 0))
-        + (chunk(b'gAMA', more) if more else b'')
-        + chunk(b'IDAT', zlib.compress(raw))
-        + chunk(b'IEND', b'')
-    )
-
-
 def png(width, height, grey, alpha=None, noisy=False):
     """A real PNG, built here so the suite needs no image library.
 
@@ -117,7 +101,7 @@ def png(width, height, grey, alpha=None, noisy=False):
             for y in range(height)
         )
     elif alpha is None:
-        raw = b''.join(b'\x00' + bytes([grey, grey, grey]) * width for _ in range(height))
+        return grey_png(width, height, grey)
     else:
         row = b''.join(
             bytes([grey, grey, grey, 255 if x < width // 2 else 0]) for x in range(width)
@@ -238,20 +222,7 @@ def cjk_pdf():
         b'/FontBBox [0 -120 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 '
         b'/CapHeight 700 /StemV 80 >>',
     ]
-    out = bytearray(b'%PDF-1.7\n%\xe2\xe3\xcf\xd3\n')
-    offsets = []
-    for number, body in enumerate(objects, 1):
-        offsets.append(len(out))
-        out += b'%d 0 obj\n' % number + body + b'\nendobj\n'
-    start = len(out)
-    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objects) + 1)
-    for offset in offsets:
-        out += b'%010d 00000 n \n' % offset
-    out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (
-        len(objects) + 1,
-        start,
-    )
-    return bytes(out)
+    return pdf_file(objects)
 
 
 def talkative_pdf():
@@ -277,20 +248,7 @@ def talkative_pdf():
         + xmp
         + b'\nendstream',
     ]
-    out = bytearray(b'%PDF-1.7\n%\xe2\xe3\xcf\xd3\n')
-    offsets = []
-    for number, body in enumerate(objects, 1):
-        offsets.append(len(out))
-        out += b'%d 0 obj\n' % number + body + b'\nendobj\n'
-    start = len(out)
-    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objects) + 1)
-    for offset in offsets:
-        out += b'%010d 00000 n \n' % offset
-    out += b'trailer\n<< /Size %d /Root 1 0 R /Info 6 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (
-        len(objects) + 1,
-        start,
-    )
-    return bytes(out)
+    return pdf_file(objects, b'/Info 6 0 R ')
 
 
 def long_pdf():
@@ -388,6 +346,54 @@ def said(place):
     return place.inner_text()
 
 
+# What the two buttons are called whatever the number on them.
+CONVERT = re.compile(r'^Convert \d')
+DOWNLOAD = re.compile('^Download')
+
+
+def add(current, *files):
+    """Hands them to the picker. What is not the name of a fixture is a file in
+    the form that Playwright takes."""
+    current.locator('input[type=file]').first.set_input_files(
+        [str(FIXTURES / file) if isinstance(file, str) else file for file in files])
+
+
+def load(current, *files):
+    """These files, and none of those that were there. Two finished files make
+    Download save both, spaced apart, and the second would be caught by
+    whichever expect_download is open next."""
+    clear = current.get_by_role('button', name='Clear', exact=True).first
+    if clear.count():
+        clear.click()
+    add(current, *files)
+
+
+# What was handed over by `taken`, by the names it went under.
+NAMES = []
+
+
+def taken(page, press):
+    """The file that comes down for it."""
+    with page.expect_download(timeout=60000) as download:
+        press()
+    NAMES.append(download.value.suggested_filename)
+    return pathlib.Path(download.value.path()).read_bytes()
+
+
+def made(page, current, run):
+    """Make the file, then take it. The tools that accept a pile do the
+    work first and offer the download after, because one click that
+    both works and saves has nowhere to say it made twenty."""
+    current.get_by_role('button', name=run, exact=True).click()
+    got = current.get_by_role('button', name=DOWNLOAD)
+    got.wait_for(timeout=180000)
+    return taken(page, got.click)
+
+
+def pdf(data):
+    return PdfReader(io.BytesIO(data))
+
+
 def draw(page, pad):
     """A stroke the way a person would make it, which is the only way the canvas
     ever gets any ink: there is no programmatic path into it."""
@@ -432,9 +438,10 @@ GATE = """
   hold(window, 'setTimeout')
   hold(Worker.prototype, 'postMessage')
   hold(HTMLCanvasElement.prototype, 'toBlob')
-  wrap(URL, 'createObjectURL', (go) => {
+  wrap(URL, 'createObjectURL', (go, [blob]) => {
     const url = go()
     gate.held.add(url)
+    gate.type = blob.type
     return url
   })
   wrap(URL, 'revokeObjectURL', (go, [url]) => {
@@ -480,7 +487,7 @@ class Window:
 
     def __init__(self, browser, tool):
         self.page, self.current = opened(browser, tool, GATE)
-        self.offered = self.button(re.compile('^Download'))
+        self.offered = self.button(DOWNLOAD)
         self.clear = self.button('Clear').first
         self.tool(tool)
 
@@ -508,6 +515,12 @@ class Window:
     def quiet(self):
         self.current.evaluate(QUIET)
 
+    def nameless(self):
+        """The controls that a screen reader has only a kind for."""
+        return re.findall(
+            r'^ *- ((?:button|checkbox|combobox|radio|radiogroup|slider|spinbutton|textbox)\b(?! ").*)$',
+            self.current.aria_snapshot(), re.MULTILINE)
+
 
 def the_document_on_the_screen(browser):
     """Reading a document and working on it take a while, and by the end of it
@@ -519,8 +532,16 @@ def the_document_on_the_screen(browser):
     app.meanwhile(lambda: app.drop('long.pdf'), lambda: app.drop('plain.pdf'))
     app.quiet()
     check(pictures.count() == 3, f'redaction shows the document opened last ({pictures.count()})')
+    under = app.current.get_by_text(re.compile(r'^Page \d+$')).all_inner_texts()
+    check(under == ['Page 1', 'Page 2', 'Page 3'], f'each page under its own number ({under})')
+    check(app.button('Open another').count() == 1, 'with a button for the next one')
     cover = app.button('Cover the whole page').first
     cover.click()
+    busy = app.button('Redacting\u2026')
+    told = app.meanwhile(app.button('Redact').click, lambda: [it.is_disabled() for it in busy.all()])
+    app.quiet()
+    check((told, busy.count(), app.offered.count()) == ([True], 0, 1),
+          f'its button says what is going on and waits until that is over ({told})')
     app.meanwhile(app.button('Redact').click, cover.click)
     app.quiet()
     check((boxes.count(), app.offered.count()) == (2, 0),
@@ -542,6 +563,9 @@ def the_document_on_the_screen(browser):
     told = app.current.get_by_text(' pages').first.inner_text()
     check((pictures.count(), told) == (3, 'plain.pdf \u00b7 3 pages'),
           f'pages to be saved are of the document that is named ({told!r}, {pictures.count()})')
+    app.drop('cjk.pdf', 'plain.pdf')
+    app.quiet()
+    check(pictures.count() == 1, f'and of the first when two come at once ({pictures.count()})')
     app.clear.click()
 
     app.tool('Organize PDF')
@@ -617,6 +641,8 @@ def the_settings_on_the_screen(browser):
     """A result was made with settings, and the moment one of them is something
     else there is nothing to download any more."""
     app = Window(browser, 'Redact PDF')
+    nameless = {}
+    types = set()
 
     def turn(control):
         kind = control.evaluate('(it) => it.type')
@@ -638,8 +664,12 @@ def the_settings_on_the_screen(browser):
     def each(tool, run, passed_over=(), **acts):
         """Every setting of a tool once, the last on the screen first, because
         the one at the top decides which others there are."""
+        run()
+        app.offered.click(timeout=30000)
+        types.add(app.page.evaluate('gate.type'))
         tried = {what: drops(run, act) for what, act in acts.items()}
         while True:
+            nameless.setdefault(tool, set()).update(app.nameless())
             there = app.current.evaluate_handle(SETTINGS).get_properties()
             left = [name for name in there if name not in tried and name not in passed_over]
             if not left:
@@ -710,6 +740,22 @@ def the_settings_on_the_screen(browser):
     app.drop('grey.png')
     app.current.get_by_role('combobox', name='To').select_option('jpeg')
     each('Convert images', clicks(re.compile(r'^Convert 1 to')))
+    check(types == {'application/pdf', 'image/jpeg'},
+          f'what is handed over says which kind of file it is ({types})')
+
+    # The rest have nothing to take back. What they are made of has names too.
+    for tool, file in (('Images to PDF', 'grey.png'), ('Organize PDF', 'plain.pdf'),
+                       ('Clean PDF', 'plain.pdf'), ('PDF to images', 'plain.pdf')):
+        app.tool(tool)
+        app.drop(file)
+        app.quiet()
+        nameless[tool] = app.nameless()
+    without = {tool: list(controls) for tool, controls in nameless.items() if controls}
+    check(len(nameless) == 10 and not without,
+          f'every control in {len(nameless)} tools has a name for a screen reader ({without})')
+    app.tool('Organize PDF')
+    check(app.current.get_by_role('combobox', name='Put every page on this sheet').count() == 1,
+          'and one whose caption had to be short has a longer one')
     app.page.close()
 
 
@@ -741,20 +787,15 @@ GUARD = """
 
 def converted(page, current, file, target='png'):
     """The file that comes down for this picture, or what is said instead."""
-    clear = current.get_by_role('button', name='Clear', exact=True)
-    if clear.count():
-        clear.click()
-    current.locator('input[type=file]').set_input_files(str(FIXTURES / file))
+    load(current, file)
     current.get_by_role('combobox', name='To').select_option(target)
-    current.get_by_role('button', name=re.compile(r'^Convert \d')).click()
-    download = current.get_by_role('button', name=re.compile('^Download'))
+    current.get_by_role('button', name=CONVERT).click()
+    download = current.get_by_role('button', name=DOWNLOAD)
     alert = current.get_by_role('alert')
-    download.or_(alert).first.wait_for(timeout=20000)
+    download.or_(alert).first.wait_for(timeout=120000)
     if alert.count():
         return b'', alert.inner_text()
-    with page.expect_download(timeout=20000) as caught:
-        download.click()
-    return pathlib.Path(caught.value.path()).read_bytes(), ''
+    return taken(page, download.click), ''
 
 
 def without_a_connection(browser):
@@ -763,11 +804,11 @@ def without_a_connection(browser):
     page, current = opened(browser, 'Convert images')
     before, told = converted(page, current, 'solid.png', 'webp')
     page.get_by_role('button', name='PDF to images').click()
-    current.locator('input[type=file]').set_input_files(str(FIXTURES / 'cjk.pdf'))
+    add(current, 'cjk.pdf')
     said(current.locator('img').first)
 
     page.context.set_offline(True)
-    current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+    add(current, 'plain.pdf')
     told = said(current.locator('img').nth(2).or_(current.get_by_role('alert')).first)
     check(current.locator('img').count() == 3, f'the pages of a PDF are drawn ({told!r:.60})')
     page.get_by_role('button', name='Convert images').click()
@@ -804,7 +845,7 @@ def by_way_of_a_canvas(browser):
     check(hidden in told and not saved, f'a GIF cannot, and that is said ({told!r:.60})')
 
     page.get_by_role('button', name='Sign PDF').click()
-    current.locator('input[type=file]').first.set_input_files(str(FIXTURES / 'plain.pdf'))
+    add(current, 'plain.pdf')
     draw(page, current.get_by_label('Sign here'))
     current.get_by_role('button', name='Sign PDF', exact=True).click()
     told = said(current.get_by_role('alert'))
@@ -812,22 +853,20 @@ def by_way_of_a_canvas(browser):
 
     for name in ('PDF to images', 'Redact PDF'):
         page.get_by_role('button', name=name).click()
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+        add(current, 'plain.pdf')
         told = said(current.get_by_role('alert'))
         check(hidden in told and current.locator('img').count() == 0,
               f'nor does {name} make noise out of pages ({told[:50]!r})')
 
     # Sorting pages needs no pictures of them.
     page.get_by_role('button', name='Organize PDF').click()
-    current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+    add(current, 'plain.pdf')
     told = said(current.get_by_role('alert'))
     check(hidden in told and current.locator('img').count() == 0,
           f'pages without a preview say why ({told[:50]!r})')
     current.get_by_role('checkbox', name='plain · 2').click()
     current.get_by_role('button', name='Delete selected').click()
-    with page.expect_download(timeout=20000) as caught:
-        current.get_by_role('button', name='Save PDF', exact=True).click()
-    kept = PdfReader(caught.value.path()).pages
+    kept = pdf(taken(page, current.get_by_role('button', name='Save PDF', exact=True).click)).pages
     check([one.extract_text().strip() for one in kept] == ['page 1', 'page 3'],
           f'and can be sorted by their numbers ({len(kept)} pages)')
 
@@ -889,17 +928,13 @@ def lost_parts(browser):
         ('PDF to images', 'cjk.pdf', 'pdfjs/cmaps/*', None),
     ):
         page, current = opened(browser, name)
-        files = current.locator('input[type=file]')
-        files.wait_for(state='attached')
+        current.locator('input[type=file]').wait_for(state='attached')
         alert = current.get_by_role('alert').first
-        clear = current.get_by_role('button', name='Clear', exact=True)
         run = current.get_by_role('button', name=re.compile(r'^(Convert \d|Compress$)'))
-        result = current.get_by_role('button', name=re.compile('^Download'))
+        result = current.get_by_role('button', name=DOWNLOAD)
 
         def attempt():
-            if clear.count():
-                clear.click()
-            files.set_input_files(str(FIXTURES / file))
+            load(current, file)
             if target:
                 current.get_by_role('combobox', name='To').select_option(target)
             if name == 'PDF to images':
@@ -962,30 +997,6 @@ def run():
             # pages; only the active one is not display:none.
             return page.locator('main > div:not(.hidden)')
 
-        def saved(action):
-            with page.expect_download(timeout=60000) as download:
-                action()
-            return PdfReader(io.BytesIO(pathlib.Path(download.value.path()).read_bytes()))
-
-        def produced_bytes(scope, run):
-            scope.get_by_role('button', name=run, exact=True).click()
-            got = scope.get_by_role('button', name=re.compile('^Download'))
-            got.wait_for(timeout=180000)
-            with page.expect_download(timeout=60000) as download:
-                got.click()
-            return pathlib.Path(download.value.path()).read_bytes()
-
-        def produced(scope, run):
-            """Make the file, then take it. The tools that accept a pile do the
-            work first and offer the download after, because one click that
-            both works and saves has nowhere to say it made twenty."""
-            scope.get_by_role('button', name=run, exact=True).click()
-            got = scope.get_by_role('button', name=re.compile('^Download'))
-            got.wait_for(timeout=180000)
-            with page.expect_download(timeout=60000) as download:
-                got.click()
-            return PdfReader(io.BytesIO(pathlib.Path(download.value.path()).read_bytes()))
-
         def all_saved(action, expected, settle=0):
             """saveAll spaces its downloads out, so they arrive one at a time
             rather than together and cannot be caught by expect_download."""
@@ -1025,44 +1036,29 @@ def run():
         print('== convert images ==')
         current = tool('Convert images')
 
-        def convert(file, target):
-            """Load one file, pick a format, convert, and return what came down."""
-            clear = current.get_by_role('button', name='Clear', exact=True)
-            if clear.count():
-                clear.click()
-            current.locator('input[type=file]').set_input_files(file)
-            current.locator('img').first.wait_for(timeout=30000)
-            current.get_by_role('combobox', name='To').select_option(target)
-            current.get_by_role('button', name=re.compile(r'^Convert \d')).click()
-            download = current.get_by_role('button', name=re.compile('^Download'))
-            download.wait_for(timeout=120000)
-            with page.expect_download(timeout=60000) as caught:
-                download.click()
-            return pathlib.Path(caught.value.path()).read_bytes()
-
         source = (FIXTURES / 'grey.png').read_bytes()
-        webp = convert(str(FIXTURES / 'grey.png'), 'webp')
+        webp = converted(page, current, 'grey.png', 'webp')[0]
         check(webp[:4] == b'RIFF' and webp[8:12] == b'WEBP',
               f'a PNG came back as a real WebP ({webp[:4]!r}...{webp[8:12]!r})')
         check(len(webp) < len(source),
               f'and smaller than it went in ({len(source)} -> {len(webp)} bytes)')
         (FIXTURES / 'converted.webp').write_bytes(webp)
 
-        avif = convert(str(FIXTURES / 'grey.png'), 'avif')
+        avif = converted(page, current, 'grey.png', 'avif')[0]
         check(avif[4:8] == b'ftyp' and avif[8:12] in (b'avif', b'avis'),
               f'AVIF is written with an AVIF brand ({avif[4:12]!r})')
 
-        jxl = convert(str(FIXTURES / 'grey.png'), 'jxl')
+        jxl = converted(page, current, 'grey.png', 'jxl')[0]
         check(jxl[:2] == b'\xff\x0a' or jxl[:8] == b'\x00\x00\x00\x0cJXL ',
               f'JPEG XL is written with a JPEG XL signature ({jxl[:8]!r})')
 
         print('== a format only the browser can read ==')
-        from_gif = convert(str(FIXTURES / 'tiny.gif'), 'webp')
+        from_gif = converted(page, current, 'tiny.gif', 'webp')[0]
         check(from_gif[:4] == b'RIFF' and from_gif[8:12] == b'WEBP',
               "a GIF converts, which no codec here decodes: the browser's own did it")
 
         print('== transparency, going to a format that has none ==')
-        flattened = convert(str(FIXTURES / 'half-clear.png'), 'jpeg')
+        flattened = converted(page, current, 'half-clear.png', 'jpeg')[0]
         check(flattened[:3] == b'\xff\xd8\xff', f'JPEG written ({flattened[:3]!r})')
         # Read the pixels back through the browser, which is the only decoder
         # either side of this test has.
@@ -1082,16 +1078,16 @@ def run():
               f"and the opaque half is still the colour it was ({corner['opaque']})")
 
         print('== a photo taken sideways ==')
-        landscape = convert(str(FIXTURES / 'grey.png'), 'jpeg')
+        landscape = converted(page, current, 'grey.png', 'jpeg')[0]
         (FIXTURES / 'sideways.jpg').write_bytes(sideways(landscape))
-        turned = convert(str(FIXTURES / 'sideways.jpg'), 'png')
+        turned = converted(page, current, 'sideways.jpg', 'png')[0]
         width, height = struct.unpack('>II', turned[16:24])
         check((width, height) == (180, 240),
               f'the EXIF quarter turn was applied to the pixels ({width}x{height}, was 240x180)')
 
         print('== an SVG is data, not code ==')
         page.evaluate('delete window.__ran')
-        hostile = convert(str(FIXTURES / 'hostile.svg'), 'png')
+        hostile = converted(page, current, 'hostile.svg', 'png')[0]
         check(hostile[:8] == b'\x89PNG\r\n\x1a\n',
               f'the SVG rasterised to a PNG ({hostile[:4]!r})')
         check(page.evaluate('window.__ran === undefined'),
@@ -1101,19 +1097,9 @@ def run():
         # Convert once, then move a setting. The finished file is encoded at the
         # old setting, so leaving it on offer would hand back something the
         # controls no longer describe.
-        #
-        # Clear first, and not only for tidiness: the SVG from the previous check
-        # is still loaded, and two finished files make Download save both, spaced
-        # apart. The second lands after this block has moved on and gets caught
-        # by whichever expect_download is open next.
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'grey.png'))
-        current.locator('img').first.wait_for(timeout=30000)
-        current.get_by_role('combobox', name='To').select_option('webp')
-        current.get_by_role('button', name=re.compile(r'^Convert \d')).click()
-        current.get_by_role('button', name=re.compile('^Download')).wait_for(timeout=120000)
+        converted(page, current, 'grey.png', 'webp')
         current.get_by_role('slider', name='Quality').fill('30')
-        check(current.get_by_role('button', name=re.compile('^Download')).count() == 0,
+        check(current.get_by_role('button', name=DOWNLOAD).count() == 0,
               'moving the quality slider drops the file made at the old quality')
 
         # AVIF can be lossless and JPEG cannot. Switching between them has to
@@ -1122,27 +1108,15 @@ def run():
         current.get_by_role('combobox', name='To').select_option('avif')
         current.get_by_role('checkbox', name='Lossless').check()
         current.get_by_role('combobox', name='To').select_option('jpeg')
-        current.get_by_role('button', name=re.compile(r'^Convert \d')).click()
-        download = current.get_by_role('button', name=re.compile('^Download'))
-        download.wait_for(timeout=120000)
-        with page.expect_download(timeout=60000) as caught:
-            download.click()
-        after = pathlib.Path(caught.value.path()).read_bytes()
+        after = made(page, current, CONVERT)
         check(after[:3] == b'\xff\xd8\xff',
               f'a lossless AVIF switched to JPEG still writes a JPEG ({after[:3]!r})')
 
         print('== scaling on the way out ==')
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'grey.png'))
-        current.locator('img').first.wait_for(timeout=30000)
+        load(current, 'grey.png')
         current.get_by_role('combobox', name='To').select_option('png')
         current.get_by_role('spinbutton', name='Width').fill('60')
-        current.get_by_role('button', name=re.compile(r'^Convert \d')).click()
-        download = current.get_by_role('button', name=re.compile('^Download'))
-        download.wait_for(timeout=120000)
-        with page.expect_download(timeout=60000) as caught:
-            download.click()
-        scaled = pathlib.Path(caught.value.path()).read_bytes()
+        scaled = made(page, current, CONVERT)
         # Check what arrived before reading numbers out of it. Unpacking the
         # IHDR of a file that is not a PNG reports a nonsense size rather than
         # the real problem, which is that the wrong file was caught.
@@ -1157,11 +1131,9 @@ def run():
         # images to work on was a mouse-only action. The range box covers whole
         # spans but not "this one and that one".
         current = tool('Convert images')
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(
-            [str(FIXTURES / 'grey.png'), str(FIXTURES / 'pale.png')])
+        load(current, 'grey.png', 'pale.png')
         current.locator('img').first.wait_for(timeout=30000)
-        run = current.get_by_role('button', name=re.compile(r'^Convert \d'))
+        run = current.get_by_role('button', name=CONVERT)
         check('Convert 2' in run.inner_text(),
               f'both images are in hand to begin with ({run.inner_text()})')
 
@@ -1176,6 +1148,11 @@ def run():
               f'and the work narrows to the one that was picked ({run.inner_text()})')
         tile.press(' ')
         check('Convert 2' in run.inner_text(), 'pressing it again puts it back')
+        picked = current.locator('[role=checkbox][aria-checked=true]')
+        current.get_by_role('button', name='Select all', exact=True).click()
+        check(picked.count() == 2, f'one button picks every one of them ({picked.count()})')
+        current.get_by_role('button', name='Deselect all', exact=True).click()
+        check(picked.count() == 0, f'and the same one lets go of them ({picked.count()})')
         print('== a double click is still one click ==')
         # The button disables itself, but a click reaches its handler before
         # React has re-rendered it, so both halves of a double click got
@@ -1214,9 +1191,7 @@ def run():
         # sentence that did not say which file it was about.
         (FIXTURES / 'broken.png').write_bytes(b'this is not a picture at all\n')
         (FIXTURES / 'cut.png').write_bytes(source[:60])
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(
-            [str(FIXTURES / name) for name in ('grey.png', 'broken.png', 'cut.png', 'pale.png')])
+        load(current, 'grey.png', 'broken.png', 'cut.png', 'pale.png')
         current.locator('img').first.wait_for(timeout=30000)
         run.click()
         told = current.get_by_role('alert')
@@ -1230,14 +1205,13 @@ def run():
         print('== pictures that only a browser reads ==')
         # Chrome's own words for all four are that the source image could not be
         # decoded. For two of them another browser is the answer.
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files([
+        load(current, *(
             {'name': name, 'mimeType': '', 'buffer': start} for name, start in {
                 'photo.heic': b'\0\0\0\x18ftypheic\0\0\0\0mif1heic',
                 'scan.tif': b'II*\0\x08\0\0\0\0\0',
                 'cut.gif': TINY_GIF[:20],
                 'cut.svg': b'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect',
-            }.items()])
+            }.items()))
         run.click()
         told.wait_for(timeout=30000)
         page.wait_for_timeout(1000)
@@ -1255,125 +1229,98 @@ def run():
 
         print('== images to PDF ==')
         current = tool('Images to PDF')
-        current.locator('input[type=file]').set_input_files(
-            [str(FIXTURES / 'grey.png'), str(FIXTURES / 'pale.png')])
+        add(current, 'grey.png', 'pale.png')
         current.locator('img').first.wait_for(timeout=30000)
-        reader = saved(lambda: current.get_by_role('button', name='Save PDF').click())
+        reader = pdf(taken(page, current.get_by_role('button', name='Save PDF').click))
         check(len(reader.pages) == 2, f'two images became two pages ({len(reader.pages)})')
 
         # "shot2" belongs before "shot10". Handed over the other way round, and
         # sorted the way a plain sort would, the album comes out shuffled.
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(
-            [str(FIXTURES / 'shot10.png'), str(FIXTURES / 'shot2.png')])
+        load(current, 'shot10.png', 'shot2.png')
         current.locator('img').first.wait_for(timeout=30000)
-        reader = saved(lambda: current.get_by_role('button', name='Save PDF').click())
+        reader = pdf(taken(page, current.get_by_role('button', name='Save PDF').click))
         widths = [round(float(page.mediabox.width)) for page in reader.pages]
         # 40px and 80px, at the 96dpi an image that claims nothing is given.
         check(widths == [30, 60], f'shot2 came before shot10 ({widths})')
 
         # PDF holds a JPEG or a PNG and nothing else, so a WebP has to be decoded
         # and re-written on the way in rather than refused at the door.
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'converted.webp'))
+        load(current, 'converted.webp')
         current.locator('img').first.wait_for(timeout=30000)
-        reader = saved(lambda: current.get_by_role('button', name='Save PDF').click())
+        reader = pdf(taken(page, current.get_by_role('button', name='Save PDF').click))
         check(len(reader.pages) == 1, 'a WebP goes into a PDF as well')
 
         # All of them or none: a page missing from the middle of an album is not
         # something anybody would notice.
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(
-            [str(FIXTURES / name) for name in ('grey.png', 'broken.png')])
+        load(current, 'grey.png', 'broken.png')
         current.locator('img').first.wait_for(timeout=30000)
         current.get_by_role('button', name='Save PDF').click()
         told = current.get_by_role('alert')
         told.wait_for(timeout=30000)
         check(told.inner_text().startswith('broken.png: '),
               f'a picture that cannot become a page is named ({told.inner_text()[:70]!r})')
+        current.get_by_role('button', name='Clear', exact=True).click()
+        check(told.count() == 0, 'and what was said about it goes when it goes')
 
         print('== compressing a PDF ==')
         # A PDF built here from a photographic JPEG, which is the shape a scan has.
         photo = tool('Convert images')
-        photo.get_by_role('button', name='Clear', exact=True).click()
-        photo.locator('input[type=file]').set_input_files(str(FIXTURES / 'noisy.png'))
+        load(photo, 'noisy.png')
         photo.locator('img').first.wait_for(timeout=30000)
         # The footer only exists once something is loaded, and the width left
         # over from the scaling check would shrink this one too.
         photo.get_by_role('spinbutton', name='Width').fill('')
         photo.get_by_role('combobox', name='To').select_option('jpeg')
         photo.get_by_role('slider', name='Quality').fill('95')
-        photo.get_by_role('button', name=re.compile(r'^Convert \d')).click()
-        got = photo.get_by_role('button', name=re.compile('^Download'))
-        got.wait_for(timeout=120000)
-        with page.expect_download(timeout=60000) as caught:
-            got.click()
-        (FIXTURES / 'photo.jpg').write_bytes(pathlib.Path(caught.value.path()).read_bytes())
+        (FIXTURES / 'photo.jpg').write_bytes(made(page, photo, CONVERT))
 
         current = tool('Images to PDF')
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'photo.jpg'))
+        load(current, 'photo.jpg')
         current.locator('img').first.wait_for(timeout=30000)
-        with page.expect_download(timeout=60000) as caught:
-            current.get_by_role('button', name='Save PDF').click()
-        scan = pathlib.Path(caught.value.path()).read_bytes()
+        scan = taken(page, current.get_by_role('button', name='Save PDF').click)
         (FIXTURES / 'scan.pdf').write_bytes(scan)
 
         current = tool('Compress PDF')
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'scan.pdf'))
+        add(current, 'scan.pdf')
         current.get_by_role('combobox', name='Longest side').wait_for(timeout=30000)
         current.get_by_role('slider', name='Quality').fill('30')
-        current.get_by_role('button', name='Compress', exact=True).click()
-        save = current.get_by_role('button', name=re.compile('^Download'))
-        save.wait_for(timeout=120000)
-        with page.expect_download(timeout=60000) as caught:
-            save.click()
-        smaller = pathlib.Path(caught.value.path()).read_bytes()
+        smaller = made(page, current, 'Compress')
         check(len(smaller) < len(scan),
               f'the PDF came back smaller ({len(scan)} -> {len(smaller)} bytes)')
-        check(len(PdfReader(io.BytesIO(smaller)).pages) == 1,
+        check(len(pdf(smaller).pages) == 1,
               'and still opens with its page intact')
 
         # Naming the outcome instead of the settings, which is what an upload
         # form asks for. The largest offered limit the file is still over, so
         # the ladder has somewhere to go.
         limit = max(size for size in (200_000, 500_000, 1_000_000) if size < len(scan))
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'scan.pdf'))
+        load(current, 'scan.pdf')
         current.get_by_role('combobox', name='Fit under').wait_for(timeout=30000)
         current.get_by_role('combobox', name='Fit under').select_option(str(limit))
         check(current.get_by_role('slider', name='Quality').count() == 0,
               'a limit picks its own settings, so the sliders step aside')
-        current.get_by_role('button', name='Compress', exact=True).click()
-        save = current.get_by_role('button', name=re.compile('^Download'))
-        save.wait_for(timeout=180000)
-        with page.expect_download(timeout=60000) as caught:
-            save.click()
-        fitted = pathlib.Path(caught.value.path()).read_bytes()
+        fitted = made(page, current, 'Compress')
         check(len(fitted) <= limit,
               f'the PDF got under the {limit}-byte limit ({len(fitted)})')
-        check(len(PdfReader(io.BytesIO(fitted)).pages) == 1, 'and still opens')
+        check(len(pdf(fitted).pages) == 1, 'and still opens')
         # Put the limit back: a tool keeps its settings across a Clear, and the
         # checks below are about what the plain settings say.
         current.get_by_role('combobox', name='Fit under').select_option('0')
 
         # A PDF with no pictures in it has nothing to re-encode, and saying so
         # is the difference between an honest tool and one that looks broken.
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+        load(current, 'plain.pdf')
         current.get_by_role('button', name='Compress', exact=True).click()
         told = current.get_by_text(re.compile('nothing to re-encode'))
         told.wait_for(timeout=60000)
         check(told.count() == 1, 'a text-only PDF is told it has nothing to shrink')
-        check(current.get_by_role('button', name=re.compile('^Download')).count() == 0,
+        check(current.get_by_role('button', name=DOWNLOAD).count() == 0,
               'and is offered no download, because there is no new file')
 
         # The whole point of taking a pile: two go in, two come out, and the
         # button says which of the two it is rather than quietly doing one.
         (FIXTURES / 'scan-copy.pdf').write_bytes(scan)
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(
-            [str(FIXTURES / 'scan.pdf'), str(FIXTURES / 'scan-copy.pdf')])
+        load(current, 'scan.pdf', 'scan-copy.pdf')
         current.get_by_role('button', name='Compress', exact=True).click()
         pair = current.get_by_role('button', name='Download 2')
         pair.wait_for(timeout=180000)
@@ -1385,9 +1332,9 @@ def run():
 
         print('== signing a PDF ==')
         current = tool('Sign PDF')
-        current.locator('input[type=file]').first.set_input_files(str(FIXTURES / 'plain.pdf'))
+        add(current, 'plain.pdf')
         draw(page, current.get_by_label('Sign here'))
-        signed = produced(current, 'Sign PDF')
+        signed = pdf(made(page, current, 'Sign PDF'))
         check(len(signed.pages) == 3, f'the signed file still has three pages ({len(signed.pages)})')
         # Every page of this fixture already carries an empty /XObject dict, so
         # the question is what is inside it, not whether the key is there.
@@ -1401,7 +1348,7 @@ def run():
 
         print('== PDF to images ==')
         current = tool('PDF to images')
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+        add(current, 'plain.pdf')
         current.locator('img').first.wait_for(timeout=30000)
         page.wait_for_timeout(1000)
         check(current.locator('img').count() == 3,
@@ -1423,7 +1370,7 @@ def run():
         # The rasterising tools go through pdf.js, which words a locked file its
         # own way. Whichever tool someone picked, the sentence has to be the one
         # the rest of the app uses.
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'open-only.pdf'))
+        add(current, 'open-only.pdf')
         told = current.get_by_role('alert')
         told.wait_for(timeout=30000)
         check('password protected' in told.inner_text(),
@@ -1432,7 +1379,7 @@ def run():
               'rather than in the words of the library underneath')
 
         print('== a named Adobe CMap is fetched rather than silently missing ==')
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'cjk.pdf'))
+        add(current, 'cjk.pdf')
         page.wait_for_timeout(4000)
         cmaps = [r for r in requests if '/pdfjs/cmaps/' in r]
         check(any('UniJIS-UCS2-H' in url for url in cmaps),
@@ -1442,14 +1389,13 @@ def run():
 
         print('== organize ==')
         current = tool('Organize PDF')
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+        add(current, 'plain.pdf')
         current.locator('img').first.wait_for(timeout=30000)
         check(current.locator('img').count() == 3,
               f'three pages shown ({current.locator("img").count()})')
 
         # One document that will not open used to keep out the ones behind it.
-        current.locator('input[type=file]').set_input_files(
-            [str(FIXTURES / 'open-only.pdf'), str(FIXTURES / 'plain.pdf')])
+        add(current, 'open-only.pdf', 'plain.pdf')
         told = current.get_by_role('alert')
         told.wait_for(timeout=30000)
         check(told.inner_text().startswith('open-only.pdf: this PDF is password protected'),
@@ -1460,21 +1406,27 @@ def run():
 
         print('== stamp ==')
         current = tool('Stamp PDF')
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+        add(current, 'plain.pdf')
         current.locator('img').first.wait_for(timeout=30000)
         current.get_by_role('textbox', name='Text', exact=True).fill('CONFIDENTIAL')
-        reader = produced(current, 'Save PDF')
+        reader = pdf(made(page, current, 'Save PDF'))
         check(len(reader.pages) == 3, f'the stamped file still has three pages ({len(reader.pages)})')
         check('CONFIDENTIAL' in reader.pages[0].extract_text(), 'the watermark text is on the page')
+
+        # The box takes what the command line takes after --pages.
+        current.get_by_role('textbox', name='Select pages by number').fill('2-3')
+        current.get_by_role('button', name='Select', exact=True).click()
+        reader = pdf(made(page, current, 'Save PDF'))
+        marked = ['CONFIDENTIAL' in one.extract_text() for one in reader.pages]
+        check(marked == [False, True, True], f'and on no other page when some are picked ({marked})')
 
         # Two at once has no page grid to pick from, so every page of each is
         # stamped and the tool says as much instead of rendering fifty previews
         # nobody is going to click.
-        current.get_by_role('button', name='Clear', exact=True).click()
+        #
         # Not both.pdf: that one is encrypted, and a locked file is a different
         # complaint than the one this check is about.
-        current.locator('input[type=file]').set_input_files(
-            [str(FIXTURES / 'plain.pdf'), str(FIXTURES / 'scan.pdf')])
+        load(current, 'plain.pdf', 'scan.pdf')
         told = current.get_by_text(re.compile('Every page of every file'))
         told.wait_for(timeout=30000)
         check(current.locator('img').count() == 0,
@@ -1482,6 +1434,8 @@ def run():
         current.get_by_role('button', name='Save PDF', exact=True).click()
         pair = current.get_by_role('button', name='Download 2')
         pair.wait_for(timeout=180000)
+        ready = current.get_by_text(re.compile(r'^Done \u00b7 \d')).all_inner_texts()
+        check(len(ready) == 2, f'both of them say that they are done and how big they are ({ready})')
         came = all_saved(pair.click, 2)
         check(len(came) == 2, f'both stamped files came down ({len(came)})')
 
@@ -1497,17 +1451,16 @@ def run():
             turned.write(handle)
 
         current = tool('Stamp PDF')
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'sideways.pdf'))
+        load(current, 'sideways.pdf')
         current.get_by_role('radio', name='Page numbers').click()
         # Large, so the ink is unmistakable once the page is rasterised small.
         current.get_by_role('textbox', name='Format').fill('8888')
         current.get_by_role('spinbutton', name='Size').fill('60')
         current.get_by_role('combobox', name='Position').select_option('bottom-right')
-        (FIXTURES / 'sideways-numbered.pdf').write_bytes(produced_bytes(current, 'Save PDF'))
+        (FIXTURES / 'sideways-numbered.pdf').write_bytes(made(page, current, 'Save PDF'))
 
         current = tool('PDF to images')
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'sideways-numbered.pdf'))
+        add(current, 'sideways-numbered.pdf')
         current.locator('img').first.wait_for(timeout=30000)
         page.wait_for_timeout(1500)
         where = page.evaluate("""() => {
@@ -1547,19 +1500,14 @@ def run():
         # Emptied first: this tool still holds the pile the compression block
         # left in it, and a run over five files where two are large scans takes
         # long enough to time out waiting for the failure.
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files([
-            str(FIXTURES / 'plain.pdf'),
-            str(FIXTURES / 'not-really.pdf'),
-            str(FIXTURES / 'scan.pdf'),
-        ])
+        load(current, 'plain.pdf', 'not-really.pdf', 'scan.pdf')
         current.get_by_role('button', name='Compress', exact=True).click()
         told = current.get_by_role('alert')
         told.wait_for(timeout=120000)
         said = told.inner_text()
         check('not-really.pdf' in said, f'the failure names the file ({said[:70]!r})')
         check('not a PDF' in said or 'damaged' in said, 'and still says what was wrong')
-        check(current.get_by_role('button', name=re.compile('^Download')).count() == 1,
+        check(current.get_by_role('button', name=DOWNLOAD).count() == 1,
               'and the scan behind it was compressed all the same')
         current.get_by_role('button', name='Clear', exact=True).click()
 
@@ -1597,7 +1545,7 @@ def run():
         # and nothing else. A range typed wrongly has to say what is wrong with
         # it where it can be read and announced.
         current = tool('Organize PDF')
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+        add(current, 'plain.pdf')
         current.locator('img').first.wait_for(timeout=60000)
         box = current.get_by_role('textbox', name='Select pages by number')
         box.fill('3-1')
@@ -1622,7 +1570,7 @@ def run():
         # words are not in the file at all and no text can be extracted from any
         # page, because the pages are no longer text.
         current = tool('Redact PDF')
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+        add(current, 'plain.pdf')
         current.locator('img').first.wait_for(timeout=60000)
         check(current.locator('img').count() == 3, 'every page is shown to draw on')
 
@@ -1632,8 +1580,8 @@ def run():
         told.wait_for(timeout=60000)
         check('1 match' in told.inner_text(), f'the search found it ({told.inner_text()!r})')
 
-        redacted = produced_bytes(current, 'Redact')
-        opened = PdfReader(io.BytesIO(redacted))
+        redacted = made(page, current, 'Redact')
+        opened = pdf(redacted)
         check(len(opened.pages) == 3, f'the document still has its pages ({len(opened.pages)})')
         # Rebuilt at the same physical size, not at the pixel count it was
         # rendered to: 300 x 400 points in, 300 x 400 points out.
@@ -1668,7 +1616,7 @@ def run():
         # Set straight on the input rather than through the picker button: that
         # button opens the browser's own file dialog, which nothing here can
         # answer.
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'turned-text.pdf'))
+        add(current, 'turned-text.pdf')
         current.locator('img').first.wait_for(timeout=60000)
         current.get_by_role('textbox', name='Word or phrase to black out').fill('page')
         current.get_by_role('button', name='Black out every match').click()
@@ -1677,7 +1625,7 @@ def run():
         check('3 match' in told.inner_text(),
               f'the text is found on a turned page too ({told.inner_text()!r})')
 
-        turned_out = PdfReader(io.BytesIO(produced_bytes(current, 'Redact')))
+        turned_out = pdf(made(page, current, 'Redact'))
         box = turned_out.pages[0].mediabox
         check(round(float(box.width)) == 400 and round(float(box.height)) == 300,
               f'and it comes back the shape the reader saw '
@@ -1687,7 +1635,7 @@ def run():
 
         print('== what a PDF says about itself ==')
         current = tool('Clean PDF')
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'talkative.pdf'))
+        add(current, 'talkative.pdf')
         # Seeing the name sitting there is the argument for the tool. A button
         # labelled "remove metadata" is an abstraction over it.
         shown = current.get_by_text('a.person', exact=True)
@@ -1695,28 +1643,27 @@ def run():
         check(shown.count() >= 1, 'the author is shown before anything is done to the file')
         check(current.get_by_text('Acme Holdings', exact=True).count() == 1,
               'and so is the custom key the software that wrote it added')
-        cleaned = produced_bytes(current, 'Clean')
+        cleaned = made(page, current, 'Clean')
         text = cleaned.decode('latin-1')
         for secret in ('a.person', 'Acme Holdings', 'Q3 layoffs draft', 'xpacket'):
             check(secret not in text, f'{secret!r} is gone from the bytes')
-        check(len(PdfReader(io.BytesIO(cleaned)).pages) == 1, 'and the page survived')
+        check(len(pdf(cleaned).pages) == 1, 'and the page survived')
 
         # A file locked only by a permissions password opens in every reader
         # without a prompt, so the window has to work on it too rather than ask
         # for a secret that was never set.
-        current.get_by_role('button', name='Clear', exact=True).click()
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'perms-only.pdf'))
+        load(current, 'perms-only.pdf')
         titled = current.get_by_text('Audit Source', exact=True)
         titled.wait_for(timeout=30000)
         check(titled.count() >= 1, 'a permissions-only file is read rather than refused')
-        freed = PdfReader(io.BytesIO(produced_bytes(current, 'Clean')))
+        freed = pdf(made(page, current, 'Clean'))
         check(not freed.is_encrypted, 'and comes back as a document any reader can open')
         check(freed.metadata is None or len(freed.metadata) == 0,
               'with what it said about itself taken out')
 
         print('== a file that only pretends to be encrypted ==')
         current = tool('Protect PDF')
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'half-sealed.pdf'))
+        add(current, 'half-sealed.pdf')
         told = current.get_by_role('alert')
         told.wait_for(timeout=30000)
         check('does not encrypt everything' in told.inner_text(),
@@ -1727,7 +1674,7 @@ def run():
 
         print('== protect ==')
         current = tool('Protect PDF')
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+        add(current, 'plain.pdf')
         note = current.get_by_text('honoured by the reader')
         note.wait_for(timeout=15000)
         check(note.is_visible(), 'the restrictions note sits next to the controls it qualifies')
@@ -1742,15 +1689,21 @@ def run():
         current.locator('input[type=password]').first.fill('browser-pw')
         check(current.get_by_text('can take these restrictions off').is_visible(),
               'once an open password is set, the note says the reader can still lift them')
-        reader = produced(current, 'Lock PDF')
+        reader = pdf(made(page, current, 'Lock PDF'))
         check(reader.is_encrypted, 'the saved file is encrypted')
         # With no permissions password the open password is also the owner
         # password, so pypdf reporting OWNER here is the correct reading.
         check(reader.decrypt('browser-pw') != PasswordType.NOT_DECRYPTED,
               'the password typed in the browser opens it')
         check(len(reader.pages) == 3, f'the pages survived ({len(reader.pages)})')
-        blank = PdfReader(io.BytesIO((FIXTURES / 'plain.pdf').read_bytes()))
+        blank = pdf((FIXTURES / 'plain.pdf').read_bytes())
         check(not blank.is_encrypted, 'the source on disk was not touched')
+
+        print('== what a file is called ==')
+        called = {'scan-compressed.pdf', 'plain-signed.pdf', 'plain-stamped.pdf',
+                  'plain-redacted.pdf', 'talkative-clean.pdf', 'plain-protected.pdf'}
+        check(called <= set(NAMES),
+              f'after the one it was made from, and what was done to it ({called - set(NAMES)})')
 
         print('== a tool that was used needs no connection ==')
         without_a_connection(browser)

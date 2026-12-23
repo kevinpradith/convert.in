@@ -28,7 +28,7 @@ const STANDARD = [
 ] as const
 
 /** One thing the file says about itself. */
-export interface MetadataEntry {
+interface MetadataEntry {
   /** The key as the format spells it, e.g. "Author". */
   name: string
   value: string

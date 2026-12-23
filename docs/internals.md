@@ -142,6 +142,22 @@ trap, Escape and the return of the focus without any code here. On a touch scree
 and fields are 44 pixels high, and the button that removes a page is always there, since
 there is no hover to reveal it.
 
+### What the tools share
+
+A tool says what it does and which settings it has. The rest exists once, in `src/ui/`:
+
+| Where                              | What it holds                                                                     |
+| ---------------------------------- | --------------------------------------------------------------------------------- |
+| `Workspace.tsx`                    | The frame: files dropped anywhere, the empty state, the bars at the head and foot |
+| `useBatch` in `batch.tsx`          | A pile of files: reading them, the run, its results and what went wrong           |
+| `useForgetOnChange` in `batch.tsx` | The settings a result was made with. When one of them changes, the result goes    |
+| `usePages` in `pages.ts`           | The pages of a document, drawn small                                              |
+| `useSelection` in `PageGrid.tsx`   | Which tiles are picked, by hand or as a range such as `1-3,7`                     |
+| `kit.tsx`                          | The controls. A `Field` gives its caption to the control inside it as its name    |
+
+A new tool starts with its id in `TOOL_IDS` in `Sidebar.tsx`. The type check then asks for
+the rest: its mark, its texts in both languages and its component.
+
 ## Limits
 
 - **No OCR.** Tesseract would fit: it runs as WebAssembly, under Apache-2.0. But it fetches
