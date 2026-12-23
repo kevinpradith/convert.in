@@ -89,6 +89,11 @@ still change between minor versions.
   says what the browser does and how to allow this site to look, and Organize
   goes on without its previews. The guards of other browsers alter single bits,
   which no longer get into those five formats either.
+- **An animated WebP can be read at the command line.** The guide promised its
+  first frame, and `convert` and `images` turned the file away as a damaged one.
+  The browser app did read it. There, see-through parts of the frame keep their
+  exact colours now, and a browser that hides what a page draws does not get in
+  the way.
 
 ### Security
 

@@ -14,12 +14,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fc from 'fast-check'
 
-import { readImageMeta } from '../src/core/image-meta.ts'
+import { firstFrame, readImageMeta } from '../src/core/image-meta.ts'
 import { looksTruncated, resizedTo, sniff } from '../src/core/images.ts'
 import { chunkPages, parseRanges, resolvePages } from '../src/core/pdf-pages.ts'
 import { humanSize, sizeChange } from '../src/core/units.ts'
 import { cap, oneLine, tame } from '../src/term.ts'
 import { safeName } from '../src/ui/files.ts'
+import { longWebp } from './fixtures.ts'
 
 /** Any text at all, control characters and characters outside the first plane included. */
 const anyText = fc.string({ unit: 'binary', maxLength: 400 })
@@ -45,6 +46,7 @@ const fileLikeBytes = fc
       [0xff, 0xd8, 0xff, 0xe0], // JPEG with a JFIF segment
       [0xff, 0xd8, 0xff, 0xe1], // JPEG with an EXIF segment
       [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50], // WebP
+      [...longWebp(0x02, 9, 9), 0x41, 0x4e, 0x4d, 0x46], // WebP that moves, up to its first frame
       [0x42, 0x4d], // BMP
       [0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66], // AVIF
       [0x3c, 0x3f, 0x78, 0x6d, 0x6c], // XML, so perhaps SVG
@@ -146,6 +148,7 @@ test('reading what a file says about itself never throws', () => {
       // Both are asked about every file anyone drops on the page.
       sniff(bytes)
       looksTruncated(bytes)
+      firstFrame(bytes)
     }),
     { numRuns: 1000 },
   )
