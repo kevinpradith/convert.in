@@ -13,7 +13,7 @@ import {
   type ImageFormat,
 } from '../../core/images.ts'
 import { humanSize, sizeChange } from '../../core/units.ts'
-import { useBatch } from '../batch.tsx'
+import { useBatch, useForgetOnChange } from '../batch.tsx'
 import { FilePicker } from '../Dropzone.tsx'
 import { PageGrid, type Tile } from '../PageGrid.tsx'
 import { Spacer, Workspace } from '../Workspace.tsx'
@@ -50,6 +50,7 @@ export function Convert() {
   // numbers: a cleared box is a state a number cannot hold.
   const [width, setWidth] = useState('')
   const [height, setHeight] = useState('')
+  useForgetOnChange(batch, [format, quality, lossless, width, height])
 
   // Asked of what is loaded rather than of the selection, which still names a
   // tile after it has been removed.
@@ -78,7 +79,6 @@ export function Convert() {
     // strand it: PNG to AVIF lossless, then to JPEG, and the encoder refuses a
     // setting there is no longer any control for.
     if (!hasLosslessOption(next)) setLossless(false)
-    batch.forget()
   }
 
   /**
@@ -202,7 +202,6 @@ export function Convert() {
                     onChange={(next) => {
                       setTouchedQuality(true)
                       setQuality(next)
-                      batch.forget()
                     }}
                   />
                 )}
@@ -210,14 +209,7 @@ export function Convert() {
             )}
 
             {hasLosslessOption(format) && (
-              <Toggle
-                label={t.convert.lossless}
-                checked={lossless}
-                onChange={(next) => {
-                  setLossless(next)
-                  batch.forget()
-                }}
-              />
+              <Toggle label={t.convert.lossless} checked={lossless} onChange={setLossless} />
             )}
 
             <Field label={t.convert.resize}>
@@ -227,10 +219,7 @@ export function Convert() {
                 aria-label={t.convert.width}
                 placeholder={t.convert.width}
                 value={width}
-                onChange={(event) => {
-                  setWidth(event.target.value)
-                  batch.forget()
-                }}
+                onChange={(event) => setWidth(event.target.value)}
                 className="w-[74px]"
               />
               <span className="text-muted text-caption">×</span>
@@ -240,10 +229,7 @@ export function Convert() {
                 aria-label={t.convert.height}
                 placeholder={t.convert.height}
                 value={height}
-                onChange={(event) => {
-                  setHeight(event.target.value)
-                  batch.forget()
-                }}
+                onChange={(event) => setHeight(event.target.value)}
                 className="w-[74px]"
               />
             </Field>

@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { CanvasHidden } from '../../core/canvas.ts'
+import { useRef, useState } from 'react'
 import {
   assemblePages,
   hasFormFields,
@@ -7,7 +6,7 @@ import {
   resizePages,
   type Paper,
 } from '../../core/pdf-pages.ts'
-import { closeDoc, loadDoc, renderThumbnail } from '../../core/pdf-to-images.ts'
+import { drawPages } from '../../core/pdf-to-images.ts'
 import { eachFile } from '../../core/pile.ts'
 import { FilePicker } from '../Dropzone.tsx'
 import { PageGrid, reorder, type Tile } from '../PageGrid.tsx'
@@ -24,17 +23,8 @@ import {
   TrashIcon,
 } from '../kit.tsx'
 import { useT } from '../i18n.ts'
-import {
-  message,
-  newId,
-  numbered,
-  readBytes,
-  save,
-  saveAll,
-  stem,
-  toBlob,
-  useOnce,
-} from '../files.ts'
+import { message, newId, numbered, readBytes, save, saveAll, stem, toBlob } from '../files.ts'
+import { useJob } from '../job.ts'
 
 const ACCEPT = '.pdf'
 
@@ -60,61 +50,69 @@ interface Page {
  */
 export function Organize() {
   const t = useT()
-  // Two clicks inside one frame both reach the handler, and this tool hands
-  // over one file per page: a double click on a forty-page split asks the
-  // browser to save eighty.
-  const once = useOnce()
   const [sources, setSources] = useState<Source[]>([])
   const [pages, setPages] = useState<Page[]>([])
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
-  const [busy, setBusy] = useState<string | null>(null)
   /** Empty means every page keeps the size it arrived at. */
   const [paper, setPaper] = useState('')
   const [forms, setForms] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const reading = useJob(setError)
+  /** What is being read, in the order it was dropped. */
+  const pile = useRef<File[]>([])
+  // Two clicks inside one frame both reach the handler, and this tool hands
+  // over one file per page: a double click on a forty-page split asks the
+  // browser to save eighty.
+  const building = useJob(setError)
 
+  const busy = reading.busy ?? building.busy
+
+  /**
+   * Files that arrive while others are still being read go behind them. The
+   * order they are dropped in is the order of the pages, and read side by side
+   * a short second file would come before a long first one.
+   */
   async function add(files: File[]) {
+    pile.current.push(...files)
     setError(null)
-    setBusy(t.organize.reading)
-    // Pages can be told apart by their numbers too, so a browser that will not
-    // show what is on them is no reason not to sort them.
-    let unseen: string | null = null
-    const withoutPicture = (failure: unknown): string => {
-      if (!(failure instanceof CanvasHidden)) throw failure
-      unseen = message(failure)
-      return ''
-    }
-    const failed = await eachFile(
-      files,
-      (file) => file.name,
-      async (file) => {
-        const source: Source = { id: newId(), name: file.name, bytes: await readBytes(file) }
-        if (await hasFormFields(source.bytes)) setForms(true)
-        const doc = await loadDoc(source.bytes)
-        try {
+    await reading.start(t.reading, async ({ signal, say }) => {
+      // Pages can be told apart by their numbers too, so a browser that will not
+      // show what is on them is no reason not to sort them.
+      let unseen: string | null = null
+      const failed = await eachFile(
+        pile.current,
+        (file) => file.name,
+        async (file) => {
+          say(t.reading)
+          const source: Source = { id: newId(), name: file.name, bytes: await readBytes(file) }
+          const hasForm = await hasFormFields(source.bytes)
           // Previews are rendered one page at a time, up front. That is fine for
           // everyday documents; page them in on scroll before opening books.
-          const rendered: Page[] = []
-          for (let number = 1; number <= doc.numPages; number++) {
-            setBusy(t.progress(number, doc.numPages))
-            rendered.push({
-              id: newId(),
-              sourceId: source.id,
-              page: number - 1,
-              url: await renderThumbnail(doc, number).catch(withoutPicture),
-              rotation: 0,
-              label: `${stem(file.name)} · ${number}`,
-            })
-          }
+          const urls = await drawPages(source.bytes, {
+            signal,
+            onPage: (number, total) => say(t.progress(number, total)),
+            onHidden: (failure) => {
+              unseen = message(failure)
+            },
+          })
+          const drawn = urls.map((url, page) => ({
+            id: newId(),
+            sourceId: source.id,
+            page,
+            url,
+            rotation: 0,
+            label: `${stem(file.name)} · ${page + 1}`,
+          }))
+          if (hasForm) setForms(true)
           setSources((previous) => [...previous, source])
-          setPages((previous) => [...previous, ...rendered])
-        } finally {
-          await closeDoc(doc)
-        }
-      },
-    )
-    setError(failed ?? unseen)
-    setBusy(null)
+          setPages((previous) => [...previous, ...drawn])
+        },
+      )
+      return () => {
+        pile.current = []
+        setError(failed ?? unseen)
+      }
+    })
   }
 
   function toggle(id: string) {
@@ -148,6 +146,8 @@ export function Organize() {
   }
 
   function clear() {
+    reading.stop()
+    pile.current = []
     for (const page of pages) URL.revokeObjectURL(page.url)
     setPages([])
     setSources([])
@@ -179,38 +179,24 @@ export function Organize() {
   const baseName = sources.length === 1 ? stem(sources[0]!.name) : 'convert.in'
 
   async function saveOne() {
-    await once(async () => {
-      setBusy(t.organize.building)
-      setError(null)
-      try {
-        const [pdf] = await build([pages])
-        save(toBlob(pdf!, 'application/pdf'), `${baseName}.pdf`)
-      } catch (failure) {
-        setError(message(failure))
-      } finally {
-        setBusy(null)
-      }
+    setError(null)
+    await building.start(t.organize.building, async () => {
+      const [pdf] = await build([pages])
+      save(toBlob(pdf!, 'application/pdf'), `${baseName}.pdf`)
     })
   }
 
   async function saveSeparately() {
-    await once(async () => {
-      setBusy(t.organize.splitting)
-      setError(null)
-      try {
-        const chosen = selected.size > 0 ? pages.filter((page) => selected.has(page.id)) : pages
-        const parts = await build(chosen.map((page) => [page]))
-        await saveAll(
-          parts.map((pdf, index) => ({
-            blob: toBlob(pdf, 'application/pdf'),
-            name: `${numbered(baseName, index, parts.length)}.pdf`,
-          })),
-        )
-      } catch (failure) {
-        setError(message(failure))
-      } finally {
-        setBusy(null)
-      }
+    setError(null)
+    await building.start(t.organize.splitting, async () => {
+      const chosen = selected.size > 0 ? pages.filter((page) => selected.has(page.id)) : pages
+      const parts = await build(chosen.map((page) => [page]))
+      await saveAll(
+        parts.map((pdf, index) => ({
+          blob: toBlob(pdf, 'application/pdf'),
+          name: `${numbered(baseName, index, parts.length)}.pdf`,
+        })),
+      )
     })
   }
 

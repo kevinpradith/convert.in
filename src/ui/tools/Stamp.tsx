@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { closeDoc, loadDoc, renderThumbnail } from '../../core/pdf-to-images.ts'
 import { numberPages, watermarkPdf, type Corner } from '../../core/pdf-stamp.ts'
 import { humanSize } from '../../core/units.ts'
-import { FileList, useBatch } from '../batch.tsx'
+import { FileList, useBatch, useForgetOnChange } from '../batch.tsx'
 import { FilePicker } from '../Dropzone.tsx'
 import { PageGrid, type Tile } from '../PageGrid.tsx'
 import { RangeSelect } from '../RangeSelect.tsx'
@@ -18,17 +17,12 @@ import {
   TextInput,
 } from '../kit.tsx'
 import { useT } from '../i18n.ts'
-import { message, newId, stem, toBlob } from '../files.ts'
+import { stem, toBlob } from '../files.ts'
+import { usePages } from '../pages.ts'
 
 const ACCEPT = '.pdf'
 
 type Mode = 'watermark' | 'numbers'
-
-interface Thumbnail {
-  id: string
-  index: number
-  url: string
-}
 
 export function Stamp() {
   const t = useT()
@@ -38,7 +32,7 @@ export function Stamp() {
    * second file arrives: page 3 of one file is not page 3 of the next, and
    * rendering every page of a folder costs more than it tells anyone.
    */
-  const [thumbnails, setThumbnails] = useState<Thumbnail[]>([])
+  const { pages, busy: drawing } = usePages(batch.only, batch.setError)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [mode, setMode] = useState<Mode>('watermark')
   const [text, setText] = useState('DRAFT')
@@ -50,46 +44,25 @@ export function Stamp() {
   const [textSize, setTextSize] = useState('')
   const [margin, setMargin] = useState('28')
 
-  function forgetThumbnails() {
-    for (const page of thumbnails) URL.revokeObjectURL(page.url)
-    setThumbnails([])
-    setSelected(new Set())
-  }
+  const busy = drawing ?? batch.busy
+  // Asked of the pages that are there rather than of the selection, which still
+  // names those of a document that has gone.
+  const chosen = pages.filter((page) => selected.has(page.id)).map((page) => page.number)
+  useForgetOnChange(batch, [
+    mode,
+    text,
+    opacity,
+    angle,
+    position,
+    start,
+    format,
+    textSize,
+    margin,
+    String(chosen),
+  ])
 
-  function clear() {
-    batch.clear()
-    forgetThumbnails()
-  }
-
-  async function open(files: File[]) {
-    const added = await batch.add(files)
-    const total = batch.items.length + added.length
-    forgetThumbnails()
-    if (total !== 1 || !added[0]) return
-    batch.setBusy(t.stamp.working)
-    try {
-      const doc = await loadDoc(added[0].bytes)
-      try {
-        const rendered: Thumbnail[] = []
-        for (let number = 1; number <= doc.numPages; number++) {
-          batch.setBusy(t.progress(number, doc.numPages))
-          rendered.push({ id: newId(), index: number - 1, url: await renderThumbnail(doc, number) })
-        }
-        // Revoked inside the setter rather than beforehand, so a second file
-        // dropped while the first is still rendering cannot leave a list of
-        // object URLs behind that nothing will ever release.
-        setThumbnails((previous) => {
-          for (const page of previous) URL.revokeObjectURL(page.url)
-          return rendered
-        })
-      } finally {
-        await closeDoc(doc)
-      }
-    } catch (failure) {
-      batch.setError(message(failure))
-    } finally {
-      batch.setBusy(null)
-    }
+  function open(files: File[]) {
+    void batch.add(files)
   }
 
   function toggle(id: string) {
@@ -104,10 +77,7 @@ export function Stamp() {
     // No selection means the whole document, which is what the core call
     // already understands as "pages omitted". Across several files there is no
     // selection to make, so every page of each is what gets stamped.
-    const pages =
-      selected.size === 0
-        ? undefined
-        : thumbnails.filter((page) => selected.has(page.id)).map((page) => page.index)
+    const indices = chosen.length === 0 ? undefined : chosen.map((number) => number - 1)
     await batch.run(async (item) => {
       const pdf =
         mode === 'watermark'
@@ -116,7 +86,7 @@ export function Stamp() {
               opacity: Number(opacity),
               angleDegrees: Number(angle),
               size: textSize.trim() === '' ? undefined : Number(textSize),
-              pages,
+              pages: indices,
             })
           : await numberPages(item.bytes, {
               position,
@@ -124,7 +94,7 @@ export function Stamp() {
               format,
               size: textSize.trim() === '' ? undefined : Number(textSize),
               margin: Number(margin),
-              pages,
+              pages: indices,
             })
       return {
         result: {
@@ -138,19 +108,19 @@ export function Stamp() {
   }
 
   const loaded = batch.items.length > 0
-  const tiles: Tile[] = thumbnails.map((page) => ({
+  const tiles: Tile[] = pages.map((page) => ({
     id: page.id,
     url: page.url,
-    caption: t.export.pageLabel(page.index + 1),
+    caption: t.export.pageLabel(page.number),
   }))
 
   return (
     <Workspace
       title={t.tools.stamp.label}
       accept={ACCEPT}
-      onFiles={(files) => void open(files)}
+      onFiles={open}
       error={batch.error}
-      busy={batch.busy}
+      busy={busy}
       empty={
         loaded
           ? undefined
@@ -159,7 +129,7 @@ export function Stamp() {
       toolbar={
         loaded ? (
           <>
-            <FilePicker accept={ACCEPT} onFiles={(files) => void open(files)}>
+            <FilePicker accept={ACCEPT} onFiles={open}>
               <Button>
                 <PlusIcon />
                 {t.batch.add}
@@ -169,11 +139,11 @@ export function Stamp() {
               {t.batch.count(batch.items.length)}
             </span>
             <Spacer />
-            {thumbnails.length > 0 && (
+            {pages.length > 0 && (
               <RangeSelect
-                total={thumbnails.length}
+                total={pages.length}
                 onSelect={(indices) =>
-                  setSelected(new Set(indices.map((index) => thumbnails[index]!.id)))
+                  setSelected(new Set(indices.map((index) => pages[index]!.id)))
                 }
               />
             )}
@@ -186,7 +156,7 @@ export function Stamp() {
                 { value: 'numbers', label: t.stamp.numbers },
               ]}
             />
-            <Button variant="ghost" onClick={clear}>
+            <Button variant="ghost" onClick={batch.clear}>
               {t.clear}
             </Button>
           </>
@@ -304,8 +274,8 @@ export function Stamp() {
                 {t.batch.download(batch.results.length)}
               </Button>
             )}
-            <Button variant="primary" onClick={() => void apply()} disabled={batch.busy !== null}>
-              {batch.busy ?? t.stamp.save}
+            <Button variant="primary" onClick={() => void apply()} disabled={busy !== null}>
+              {busy ?? t.stamp.save}
             </Button>
           </>
         ) : undefined
@@ -313,13 +283,13 @@ export function Stamp() {
     >
       <>
         <p className="text-muted text-footnote mx-auto w-full max-w-[720px] px-5 pt-4">
-          {thumbnails.length === 0
+          {pages.length === 0
             ? t.batch.everyPage
-            : selected.size === 0
+            : chosen.length === 0
               ? t.stamp.allPages
-              : t.stamp.somePages(selected.size)}
+              : t.stamp.somePages(chosen.length)}
         </p>
-        {thumbnails.length > 0 ? (
+        {pages.length > 0 ? (
           <PageGrid tiles={tiles} selected={selected} onToggle={toggle} />
         ) : (
           <FileList items={batch.items} onRemove={batch.remove} />

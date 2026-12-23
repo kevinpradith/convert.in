@@ -30,6 +30,8 @@ const en = {
   /** Shown while a long render works through a document, so a ten-second wait
    *  on a five-hundred-page file reads as progress rather than a hang. */
   progress: (done: number, total: number) => `${done} of ${total}…`,
+  /** The same wait before the first page is there to be counted. */
+  reading: 'Reading pages…',
   broke: {
     title: 'This tool stopped working',
     hint: 'Something went wrong while drawing this tool. Your other tools still hold their files. Try again, and if it keeps happening the file is probably one this cannot read.',
@@ -125,7 +127,6 @@ const en = {
     notice:
       'Every page is rebuilt as an image, so the text stops being selectable and searchable for the recipient too. That is what makes the removal real, and it cannot be undone. The metadata goes with it.',
     replace: 'Open another',
-    reading: 'Reading the pages\u2026',
     searching: 'Searching\u2026',
     working: 'Redacting\u2026',
     run: 'Redact',
@@ -223,7 +224,6 @@ const en = {
     paperLabel: 'Put every page on this sheet',
     paperAsIs: 'Sizes as they are',
     save: 'Save PDF',
-    reading: 'Reading pages…',
     building: 'Building…',
     splitting: 'Splitting…',
   },
@@ -294,7 +294,6 @@ const en = {
     size: 'Size',
     save: (n: number) => `Save ${n} image${n === 1 ? '' : 's'}`,
     rendering: 'Rendering…',
-    reading: 'Reading pages…',
   },
 }
 
@@ -314,6 +313,7 @@ const id: Strings = {
     tools: 'Alat',
   },
   progress: (done: number, total: number) => `${done} dari ${total}…`,
+  reading: 'Membaca halaman…',
   broke: {
     title: 'Alat ini berhenti bekerja',
     hint: 'Ada yang salah saat menggambar alat ini. Alat lain masih memegang berkasnya masing-masing. Coba lagi, dan jika terus berulang kemungkinan berkasnya memang tidak terbaca di sini.',
@@ -412,7 +412,6 @@ const id: Strings = {
     notice:
       'Semua halaman disusun ulang jadi gambar, jadi teksnya berhenti bisa diseleksi dan dicari, termasuk oleh penerimanya. Justru itu yang membuat penghapusannya nyata, dan itu tidak bisa dibatalkan. Metadatanya ikut dibuang.',
     replace: 'Buka yang lain',
-    reading: 'Membaca halaman\u2026',
     searching: 'Mencari\u2026',
     working: 'Menyensor\u2026',
     run: 'Sensor',
@@ -507,7 +506,6 @@ const id: Strings = {
     paperLabel: 'Taruh semua halaman di kertas ini',
     paperAsIs: 'Ukuran apa adanya',
     save: 'Simpan PDF',
-    reading: 'Membaca halaman…',
     building: 'Menyusun…',
     splitting: 'Memisah…',
   },
@@ -579,7 +577,6 @@ const id: Strings = {
     size: 'Ukuran',
     save: (n: number) => `Simpan ${n} gambar`,
     rendering: 'Menggambar…',
-    reading: 'Membaca halaman…',
   },
 }
 
