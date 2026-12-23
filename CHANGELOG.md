@@ -63,6 +63,9 @@ still change between minor versions.
   a PNG takes it along into the PDF, where not one of its pixels is touched. A
   profile that is a table rather than a curve and a matrix, as some scanners
   write, goes into a PDF too and is not followed otherwise.
+- **No space in front of a name.** A file called ". notes.pdf" was offered as
+  " notes.pdf": the dot that hides a file was taken off, the space behind it
+  stayed.
 
 ### Security
 
