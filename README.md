@@ -120,7 +120,7 @@ Ten tools, all in one window:
 
 | Tool               | What it does                                                                                                                                                                                                                     |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Convert images** | PNG, JPEG, WebP, AVIF and JPEG XL, in any direction, plus GIF, BMP, TIFF, ICO, HEIC and SVG on the way in. Scales on the way out. Shows what each file cost or saved.                                                            |
+| **Convert images** | PNG, JPEG, WebP, AVIF and JPEG XL, in any direction, plus GIF, BMP, ICO and SVG on the way in, and in Safari HEIC and TIFF. Scales on the way out. Shows what each file cost or saved.                                           |
 | **Compress PDF**   | Re-encodes the pictures inside, which is where nearly all the weight of a scan is. Give it the limit the upload form asked for and it works out its own settings. Says so when a file has nothing to shrink. Takes a pile.       |
 | **Sign PDF**       | Draw a signature or bring a PNG of one, and place it on a page. One signature covers however many files you drop.                                                                                                                |
 | **Images to PDF**  | Any image in, one image per page, in the order a person would count them. Pages are sized by the resolution the image claims, and a photo taken sideways comes out upright. Fit-to-image, A4 or Letter, with an optional margin. |
@@ -237,7 +237,7 @@ convert.in                         # banner and the full guide
 convert.in help id                 # the same guide in Bahasa Indonesia
 
 convert.in convert photo.png --to webp     # -> photo.webp, beside the input
-convert.in convert *.heic --to jpeg -o out/
+convert.in convert *.avif --to jpeg -o out/
 convert.in images shot-*.png       # -> shot.pdf, beside the first input
 convert.in compress passport.pdf --max-size 500kb
 convert.in merge part-1.pdf part-2.pdf -o whole.pdf

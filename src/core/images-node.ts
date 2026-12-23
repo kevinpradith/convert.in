@@ -8,7 +8,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { decodeWithCodec, isImageFormat, sniff, type Pixels } from './images.ts'
+import { decodeWithCodec, isImageFormat, needsSafari, sniff, type Pixels } from './images.ts'
 
 /**
  * The codecs are built for the web, so they ask for their .wasm over fetch.
@@ -35,28 +35,17 @@ function serveLocalFiles(): void {
 // the codecs are loaded by the first call into either this file or the encoder.
 serveLocalFiles()
 
-/** Formats a browser opens and this cannot, named the way a person would. */
-const BROWSER_ONLY: Record<string, string> = {
-  gif: 'GIF',
-  bmp: 'BMP',
-  tiff: 'TIFF',
-  ico: 'ICO',
-  heic: 'HEIC',
-  svg: 'SVG',
-}
-
 export async function decodeImage(bytes: Uint8Array): Promise<Pixels> {
   const format = sniff(bytes)
   if (format === null) {
     throw new Error('this file is not an image, or not one of the kinds read here')
   }
-  const readable = BROWSER_ONLY[format]
-  if (readable !== undefined) {
+  if (!isImageFormat(format)) {
+    const [where, whose] = needsSafari(format) ? [' in Safari', 'Safari'] : ['', 'a browser']
     throw new Error(
-      `${readable} can be converted in the browser app but not here: ` +
-        'the only decoders for it are the ones a browser has built in',
+      `${format.toUpperCase()} can be converted in the browser app${where} but not here: ` +
+        `the only decoder for it is the one ${whose} has built in`,
     )
   }
-  if (!isImageFormat(format)) throw new Error(`no decoder for ${format}`)
   return decodeWithCodec(bytes, format)
 }

@@ -7,7 +7,14 @@
  * decoders are the fallback for what this particular browser cannot read -
  * JPEG XL outside Safari, AVIF on anything old enough.
  */
-import { decodeWithCodec, isImageFormat, sniff, type Pixels } from './images.ts'
+import {
+  decodeWithCodec,
+  isImageFormat,
+  needsSafari,
+  sniff,
+  type Pixels,
+  type SourceFormat,
+} from './images.ts'
 
 /**
  * A canvas has a maximum area as well as a maximum side, both undocumented and
@@ -57,7 +64,9 @@ async function decodeVector(bytes: Uint8Array, type: string): Promise<Pixels> {
   try {
     const image = new Image()
     image.src = url
-    await image.decode()
+    await image.decode().catch((refused: unknown) => {
+      throw refusal('svg', refused)
+    })
     if (image.naturalWidth === 0 || image.naturalHeight === 0) {
       throw new Error('this SVG has no width and height, so there is no size to convert it at')
     }
@@ -79,6 +88,22 @@ const MIME_FOR_SNIFF: Record<string, string> = {
   ico: 'image/x-icon',
   heic: 'image/heic',
   svg: 'image/svg+xml',
+}
+
+/**
+ * For the formats that only a browser reads, its refusal is the last word, and
+ * it says "The source image could not be decoded" about a sound photo as well.
+ */
+function refusal(format: SourceFormat, cause: unknown): Error {
+  const name = format.toUpperCase()
+  return new Error(
+    needsSafari(format)
+      ? `this ${name} could not be opened here. Safari reads ${name}: open this page there, ` +
+          'or save the picture as JPEG or PNG first'
+      : `this ${name} could not be read: it is damaged, cut short, or in a variant ` +
+          'this browser does not handle',
+    { cause },
+  )
 }
 
 export async function decodeImage(bytes: Uint8Array): Promise<Pixels> {
@@ -105,7 +130,7 @@ export async function decodeImage(bytes: Uint8Array): Promise<Pixels> {
     // A canvas that is too big is a real answer, not a reason to try again in
     // WebAssembly, which would run out of memory more slowly.
     if (refused instanceof Error && refused.message.includes('canvas can hold')) throw refused
-    if (!isImageFormat(format)) throw refused
+    if (!isImageFormat(format)) throw refusal(format, refused)
     return decodeWithCodec(bytes, format)
   }
 }

@@ -75,10 +75,11 @@ MANY FILES AT ONCE
     convert.in protect statements/*.pdf --open-password ...
     convert.in compress scans/*.pdf --quality 40 -o small/
 
-  With one file, -o is that file. With several it is the folder they go into,
-  and without it they land beside the originals. Every output name is worked out
-  before the first one is written, so a batch that would overwrite something, or
-  give two files the same name, stops before it has done half the job.
+  With one file, -o is that file, or the folder it goes into when it ends in a
+  slash or is a folder already. With several it is always the folder, and without
+  it they land beside the originals. Every output name is worked out before the
+  first one is written, so a batch that would overwrite something, or give two
+  files the same name, stops before it has done half the job.
 
   A file that cannot be read costs only itself. The others are written, the ones
   that failed are named at the end, and the exit code is 1. images and merge
@@ -196,8 +197,9 @@ SIGNING
 
 FORMATS
   convert reads PNG, JPEG, WebP, AVIF and JPEG XL, and writes the same five.
-  The browser app additionally reads GIF, BMP, TIFF, ICO, HEIC and SVG, because
-  the only decoders for those are the ones a browser already has.
+  The browser app additionally reads GIF, BMP, ICO and SVG, and in Safari HEIC
+  and TIFF, because the only decoders for those are the ones a browser already
+  has.
 
   The codecs are the ones Squoosh settled on after measuring: MozJPEG, libwebp,
   libavif, libjxl and Oxipng, as WebAssembly. The same builds run in the browser
@@ -356,11 +358,7 @@ PATHS
 
 EXAMPLES
   convert.in convert photo.png --to webp
-  convert.in convert *.heic --to jpeg --quality 90 -o converted/
-  convert.in convert logo.png --to webp --lossless
-  convert.in convert shot.png --to jpeg --background '#000000'
-  convert.in convert photo.png --to webp
-  convert.in convert *.heic --to jpeg --quality 90 -o converted/
+  convert.in convert *.avif --to jpeg --quality 90 -o converted/
   convert.in convert logo.png --to webp --lossless
   convert.in convert shot.png --to jpeg --background '#000000'
   convert.in images shot-*.png
@@ -388,6 +386,7 @@ NOTES
   the pixels: a photo taken sideways comes out upright, still byte for byte the
   original. The four orientations that mirror as well as turn are decoded and
   rewritten, since a page cannot be flipped.
+
   Watermarks and page numbers draw with the built-in fonts, which cover Latin-1
   only, so text outside it is refused rather than silently dropped.
 
@@ -449,11 +448,12 @@ BANYAK BERKAS SEKALIGUS
     convert.in protect statements/*.pdf --open-password ...
     convert.in compress scans/*.pdf --quality 40 -o small/
 
-  Jika berkasnya satu, -o adalah berkas hasil. Jika banyak, -o adalah folder
-  tujuannya, dan tanpa -o hasilnya mendarat di sebelah berkas asal. Semua nama
-  hasil dihitung sebelum berkas pertama ditulis, jadi kumpulan yang akan menimpa
-  sesuatu, atau memberi dua berkas nama yang sama, berhenti sebelum separuh
-  pekerjaannya terlanjur jalan.
+  Jika berkasnya satu, -o adalah berkas hasil, atau folder tujuannya jika
+  diakhiri garis miring atau memang sudah berupa folder. Jika banyak, -o selalu
+  folder tujuannya, dan tanpa -o hasilnya mendarat di sebelah berkas asal. Semua
+  nama hasil dihitung sebelum berkas pertama ditulis, jadi kumpulan yang akan
+  menimpa sesuatu, atau memberi dua berkas nama yang sama, berhenti sebelum
+  separuh pekerjaannya terlanjur jalan.
 
   Berkas yang tidak bisa dibaca tidak menggagalkan yang lain. Sisanya tetap
   ditulis, yang gagal disebut namanya di akhir, dan kode keluarnya 1. images dan
@@ -573,8 +573,9 @@ TANDA TANGAN
 
 FORMAT
   convert membaca PNG, JPEG, WebP, AVIF dan JPEG XL, dan menulis kelima-limanya.
-  Aplikasi webnya membaca lebih banyak lagi: GIF, BMP, TIFF, ICO, HEIC dan SVG,
-  karena satu-satunya decoder untuk itu memang yang sudah ada di peramban.
+  Aplikasi webnya membaca lebih banyak lagi: GIF, BMP, ICO dan SVG, dan di
+  Safari juga HEIC dan TIFF, karena satu-satunya decoder untuk itu memang yang
+  sudah ada di peramban.
 
   Codec-nya yang dipilih Squoosh setelah diukur: MozJPEG, libwebp, libavif,
   libjxl dan Oxipng, dalam bentuk WebAssembly. Build yang sama dipakai aplikasi
@@ -746,15 +747,23 @@ PATH
   'C:\\Users\\me\\a.png'
 
 CONTOH
-  convert.in images shot-*.png convert.in images shot*.png --sort natural
-  convert.in images scan-*.jpg -o scan.pdf --size a4 --margin 24 convert.in
-  compress paspor.pdf --max-size 500kb convert.in merge bagian-1.pdf
-  bagian-2.pdf -o utuh.pdf convert.in select scan.pdf 1-3,7 convert.in rotate
-  scan.pdf 90 --pages 2-4 convert.in split buku.pdf 10 convert.in protect
-  scan.pdf --printing low --changes none convert.in unlock terkunci.pdf
-  convert.in watermark scan.pdf "RAHASIA" --opacity 0.2 convert.in number
-  laporan.pdf --format "{n} / {total}" --position bottom-right convert.in info
-  scan.pdf
+  convert.in convert foto.png --to webp
+  convert.in convert *.avif --to jpeg --quality 90 -o hasil/
+  convert.in convert logo.png --to webp --lossless
+  convert.in convert shot.png --to jpeg --background '#000000'
+  convert.in images shot-*.png
+  convert.in images shot*.png --sort natural
+  convert.in images scan-*.jpg -o scan.pdf --size a4 --margin 24
+  convert.in compress paspor.pdf --max-size 500kb
+  convert.in merge bagian-1.pdf bagian-2.pdf -o utuh.pdf
+  convert.in select scan.pdf 1-3,7
+  convert.in rotate scan.pdf 90 --pages 2-4
+  convert.in split buku.pdf 10
+  convert.in protect scan.pdf --printing low --changes none
+  convert.in unlock terkunci.pdf
+  convert.in watermark scan.pdf "RAHASIA" --opacity 0.2
+  convert.in number laporan.pdf --format "{n} / {total}" --position bottom-right
+  convert.in info scan.pdf
 
 CATATAN
   --size fit mengambil ukuran halaman dari kerapatan yang disebut gambarnya,
@@ -767,6 +776,7 @@ CATATAN
   halamannya, bukan pikselnya: foto yang diambil miring keluar tegak, tetap
   sama persis byte demi byte. Empat orientasi yang juga mencerminkan gambar
   di-decode dan ditulis ulang, karena halaman tidak bisa dicerminkan.
+
   Watermark dan nomor halaman digambar dengan font bawaan yang hanya mencakup
   Latin-1, jadi teks di luar itu ditolak, bukan diam-diam dibuang.
 
