@@ -1,8 +1,8 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { canvasToBlob } from '../../core/canvas.ts'
 import { signPdf } from '../../core/pdf-sign.ts'
 import { CORNERS, type Corner } from '../../core/pdf-stamp.ts'
 import { pageCount } from '../../core/pdf-pages.ts'
-import { canvasToBlob } from '../../core/pdf-to-images.ts'
 import { humanSize } from '../../core/units.ts'
 import { FileList, useBatch } from '../batch.tsx'
 import { FilePicker } from '../Dropzone.tsx'
@@ -150,7 +150,13 @@ export function Sign() {
   }
 
   async function run() {
-    const mark = await signature()
+    let mark: Uint8Array | null
+    try {
+      mark = await signature()
+    } catch (failure) {
+      batch.setError(message(failure))
+      return
+    }
     if (mark === null) {
       batch.setError(t.sign.needSignature)
       return

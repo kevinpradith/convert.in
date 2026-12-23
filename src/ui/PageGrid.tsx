@@ -4,7 +4,7 @@ import { useT } from './i18n.ts'
 
 export interface Tile {
   id: string
-  /** Object URL of the preview image. */
+  /** Object URL of the preview image, or empty where the browser hides it. */
   url: string
   caption: string
   /** Degrees, shown on the preview only; the export applies the real rotation. */
@@ -78,13 +78,15 @@ export function PageGrid({
                   : 'ring-1 ring-line group-hover:shadow-tile group-hover:ring-accent-ring',
               )}
             >
-              <img
-                src={tile.url}
-                alt=""
-                draggable={false}
-                className="h-full w-full rounded-inner object-contain p-1.5 transition-transform duration-300 ease-glass"
-                style={{ transform: `rotate(${tile.rotation ?? 0}deg)` }}
-              />
+              {tile.url && (
+                <img
+                  src={tile.url}
+                  alt=""
+                  draggable={false}
+                  className="h-full w-full rounded-inner object-contain p-1.5 transition-transform duration-300 ease-glass"
+                  style={{ transform: `rotate(${tile.rotation ?? 0}deg)` }}
+                />
+              )}
 
               <span
                 className={cx(
