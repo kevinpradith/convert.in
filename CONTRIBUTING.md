@@ -1,227 +1,162 @@
 # Contributing
 
-Issues and pull requests are welcome.
+Issues and pull requests are welcome. For a question or an idea that is not a report yet,
+start a [discussion](https://github.com/kevinpradith/convert.in/discussions). For a security
+problem see [SECURITY.md](SECURITY.md).
 
-## Licensing of contributions
+Two things are left out on purpose and are unlikely to be accepted: anything that uploads a
+file, and anything that needs a server. Both would break the one promise this project makes.
+For something large, ask first, so that nobody writes it for nothing.
 
-By opening a pull request you agree that your contribution is licensed under the
-[MIT License](LICENSE), the same terms as the rest of the project. There is no
-separate agreement to sign. This is worth stating rather than assuming: without
-it, a contribution stays under its author's exclusive copyright and the project
-has no clear right to ship it.
+## Set it up
+
+You need [Node](https://nodejs.org) 20.19 or newer. There is nothing to configure.
+
+```sh
+git clone https://github.com/kevinpradith/convert.in.git
+cd convert.in
+npm install
+npm run dev                 # the web app, on http://localhost:5173
+npm run cli -- --help       # the command line, from the source
+```
+
+| Where        | What is in it                                                                     |
+| ------------ | --------------------------------------------------------------------------------- |
+| `src/core/`  | The work itself, shared by both sides. Bytes in, bytes out, no interface          |
+| `src/cli.ts` | The command line on top of it, and `src/help.ts`, its guide in both languages     |
+| `src/ui/`    | The window: one component for each tool, and `i18n.ts` with every text it shows   |
+| `scripts/`   | What a build does beside bundling: licence notices, the first screen, the CLI     |
+| `test/`      | The tests, described [below](#tests)                                              |
+| `public/`    | Files that are served as they are, `_headers` among them                          |
+| `docs/`      | The command line, hosting, and [why things are built this way](docs/internals.md) |
 
 ## Before you open a pull request
 
 ```sh
-npm install
 npm run typecheck
-npm run format:check
+npm run format:check        # npm run format puts it right
 npm test
 npm run build
 ```
 
-Formatting is Prettier's, pinned to an exact version and configured in
-`.prettierrc.json`: 100 columns, single quotes, no semicolons. `npm run format`
-writes it. CI runs `format:check` rather than `format`, so a pull request is
-told what to run instead of having its diff rewritten underneath it.
-`src/help.ts` is excluded, because the guide is laid out in columns by hand and
-a formatter cannot see them.
+- **A new tool, command or flag comes with a test, and so does a fix:** one that fails
+  without the change.
+- **Code and documents change together.** A new flag belongs in both guides in `src/help.ts`
+  and in [docs/cli.md](docs/cli.md). The tests look for it there, and they run every command
+  that a document shows.
+- **A text in the interface needs both languages,** see
+  [the two languages](#the-two-languages).
+- **Something people will notice gets a line in [CHANGELOG.md](CHANGELOG.md),** under
+  Unreleased.
+
+By opening a pull request you agree that your contribution is licensed under the
+[MIT License](LICENSE) like the rest. There is nothing else to sign.
 
 ## How a change reaches main
 
-`main` takes nothing but pull requests, the maintainer's included. The checks
-have to pass on top of the current `main`, so a branch that has fallen behind is
-updated first, and a change by somebody else needs an approval. A pull request
-is merged as one commit, so it should hold one change. A tag that names a
-release cannot be moved or deleted.
+`main` takes nothing but pull requests, the maintainer's included. The checks have to pass
+on top of the current `main`, so a branch that has fallen behind is updated first, and a
+change by somebody else needs an approval. A pull request is merged as one commit, so it
+should hold one change. A tag that names a release cannot be moved or deleted.
 
-A new tool, command or flag comes with a test, and so does a fix: one that fails
-without the change.
+### Signed commits
 
-## Signed commits
-
-Every commit in a pull request has to be signed, or GitHub refuses to merge it.
-The one commit that reaches `main` is signed by GitHub. Use an SSH key rather
-than GPG: Git has supported it since 2.34, GitHub verifies an `ssh-ed25519` key
-the same way, and there is no keyring to keep alive. The settings live in this
-repository rather than in a global config, so cloning it does not change how
-you commit anywhere else:
+GitHub refuses to merge a pull request with an unsigned commit in it. An SSH key is enough.
+These settings stay in your copy of this repository:
 
 ```sh
-ssh-keygen -t ed25519 -C "you@example.com (convert.in signing)" -f ~/.ssh/id_ed25519_signing
+ssh-keygen -t ed25519 -C "you@example.com (signing)" -f ~/.ssh/id_ed25519_signing
 git config gpg.format ssh
 git config user.signingkey ~/.ssh/id_ed25519_signing.pub
 git config commit.gpgsign true
-git config tag.gpgsign true
 ```
 
-Add the public key to your account as a **signing key** — the list is separate
-from authentication keys, and a key in the wrong list verifies nothing. Then
-point Git at a file of the keys it should trust, so `git log --show-signature`
-can check them without asking GitHub:
+Then add the public key to your GitHub account, with **Signing Key** as its type. A key added
+for authentication does not count.
 
-```sh
-printf '%s namespaces="git" %s\n' you@example.com "$(cut -d' ' -f1,2 ~/.ssh/id_ed25519_signing.pub)" \
-  >> ~/.ssh/allowed_signers
-git config gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers
-```
+## Tests
 
-A signature says the commit came from the key it names. It does not say the
-change is correct, and it is not a substitute for reading one.
+`npm test` needs nothing else and takes a few seconds. `test/core.test.ts` and the files
+beside it name the cases somebody thought of. `test/properties.test.ts` says what must hold
+for any input and lets fast-check make the inputs up: that no page range names a page the
+document does not have, for example. A function that reads text or bytes from outside
+belongs in there as well. A failure prints the seed that repeats it.
 
-## The two languages
-
-The interface and the guide ship in English and Bahasa Indonesia, in
-`src/ui/i18n.ts` and `src/help.ts`. The Indonesian is written in the formal
-register, following the same rules Mozilla's Indonesian localisation team works
-to: `you` is **Anda**, singular and plural; conversational forms, slang and
-regional expressions are not used; and spelling follows
-[EYD Edisi V](https://ejaan.kemendikdasmen.go.id/eyd/), the Badan Bahasa
-standard. Where KBBI marks a word _cak_ — the colloquial register — the standard
-form is the one that belongs here: `hanya` rather than `cuma`, `tetapi` rather
-than `tapi`, `jika` rather than `kalau`.
-
-A technical term keeps its English form where that is what a person would search
-for. `password`, `flag` and `path` are left alone on purpose; translating them
-would make the guide harder to use, not easier.
-
-`id` must have the same shape as `en` or the build fails, so a new string has to
-be added to both at once.
-
-## Two choices about the toolchain
-
-`@types/node` is held at the **oldest** Node this project supports rather than
-the newest one you are likely to be running. `package.json` says
-`"engines": { "node": ">=20.19" }`, and typing against a newer release would let
-an API that does not exist on 20 pass the typechecker and fail for whoever is
-actually on it. Dependabot is told not to offer the major, because taking it
-would lift the floor without anybody deciding to. If you need something newer,
-raise the engines floor deliberately and move both together.
-
-`typescript` is on 7, the native compiler. It typechecks this project in about
-1.8 seconds against about 10.3 for 5.9, measured on this repository, and it
-ships as platform binaries picked by `npm install`, so a fresh clone gets the
-one for its own machine.
-
-If you touch anything under `src/core/`, the browser is not the only consumer:
-the CLI imports the same modules. `npm run test:cli` drives every command once
-and reads the result back, which covers the argument parsing and output naming
-that `npm test` does not reach:
-
-```sh
-npm run test:cli
-```
-
-`npm test` runs two kinds of test. `test/core.test.ts` says what a function
-answers for the cases somebody thought of. `test/properties.test.ts` says what
-must hold whatever it is given, and lets fast-check make up the inputs: a page
-range never names a page the document does not have, a saved file name is never
-a path. A new function that reads text or bytes from outside belongs in the
-second one too. A failure prints the seed and path that repeat it.
-
-If you touch encryption, run the independent audit as well. It reads the files
-back with `pypdf`, so a mistake that both sides of `pdf-lib` agree on still gets
-caught:
-
-```sh
-npm run audit:fixtures -- ./fixtures
-python3 test/encryption-audit.py ./fixtures
-```
-
-If you touch anything that reads a file it did not write, run the fuzz suite.
-It damages the fixtures on purpose and asks how the result is refused: a
-sentence about the file and exit 1 pass, a stack trace, an unexpected exit code
-or a run that never finishes do not. The mutations are seeded, so a failure
-reproduces exactly from the seed printed in its header:
-
-```sh
-npm run test:fuzz -- ./fixtures
-npm run test:fuzz -- ./fixtures --rounds 400 --seed 12
-```
-
-If you touch the interface, the response headers or anything pdf.js loads, run
-the browser suite. It serves the real `dist/` with the real `public/_headers`,
-so a change that only works without the Content-Security-Policy fails here
-rather than after deployment:
-
-```sh
-npm run build
-npm run test:browser
-```
-
-All four Python suites install from one pinned file:
+The other suites are written in Python, so that the results are checked by something other
+than the library that made them:
 
 ```sh
 pip install --require-hashes -r test/requirements.txt
 python3 -m playwright install chromium
 ```
 
-The two packages that are wanted, `playwright` and `pypdf`, stand in
-`test/requirements.in`. The file you install is made from it and names what they
-bring along as well, each with the hash of every file it was released as, so pip
-refuses anything else. The encryption audit needs pypdf's crypto extra, since
-every fixture it reads back is AES-256 and pypdf leaves that dependency optional.
+| Run it when you touch               | Command                                     | What it does                                                                     |
+| ----------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------- |
+| `src/core/` or the command line     | `npm run test:cli`                          | Runs every command, and every example in the documents, and reads the results    |
+| The window, the headers, pdf.js     | `npm run test:browser`                      | Drives the built app in Chromium, under the headers of `public/_headers`         |
+| Encryption                          | `python3 test/encryption-audit.py fixtures` | Opens locked files with pypdf, which shares no code with what wrote them         |
+| Anything that reads somebody's file | `npm run test:fuzz -- ./fixtures`           | Damages files and asks how they are refused: a sentence passes, a crash does not |
 
-## Adding a dependency
-
-Anything that ends up in the browser bundle also ends up in the licence notices.
-Run `npm run notices` and commit the result: the script builds the bundle, reads
-the packages back out of the sourcemaps and reproduces the licence of every one
-it finds, so there is no list to keep in step by hand.
+The last three read sample files, and the browser suite reads the finished build. Make both
+first:
 
 ```sh
-npm run notices
+npm run audit:fixtures -- ./fixtures
+npm run build
 ```
 
-`npm run build` runs it first, and CI fails if the committed
-`public/THIRD-PARTY-NOTICES.txt` does not match what the bundle now needs. A
-package that ships no licence file stops the script rather than being skipped
-quietly. If a dependency ships loose files rather than bundled code, copy the
-directory whole so its licence file travels with it, the way the pdf.js assets
-are handled in `vite.config.ts`. A dependency under a copyleft licence needs
-discussing first, since it would change the terms the whole project can ship
-under.
+`npm run test:fuzz -- ./fixtures --rounds 400 --seed 12` tries more, or repeats a run that
+failed. GitHub runs all of this for every pull request.
 
-A font is the one thing the sourcemap sweep cannot see, because the files in
-`public/fonts/` are served rather than imported. Add its notice by hand in
-`scripts/notices.mjs`, put its licence beside it in `public/fonts/`, and check
-whether the family reserves its name: under the SIL Open Font License a subset
-is a modified version, and clause 3 forbids a modified version from keeping a
-reserved font name.
+## The two languages
+
+The window and the guide come in English and Bahasa Indonesia, from `src/ui/i18n.ts` and
+`src/help.ts`. The type check fails when a text of the window is missing in one of them, and
+a test compares the commands, the flags and the examples of the two guides.
+
+The Indonesian is formal: `you` is **Anda**, spelling follows
+[EYD Edisi V](https://ejaan.kemendikdasmen.go.id/eyd/), and where KBBI marks a word _cak_
+(colloquial), the standard one is used: `hanya`, `tetapi` and `jika`, not `cuma`, `tapi` and
+`kalau`. A technical term that people search for in English stays English, such as `password`
+and `flag`.
+
+`src/help.ts` is laid out in columns by hand, so Prettier leaves it alone.
+
+## Dependencies
+
+Anything that ends up in the web app also ends up in the licence notices. `npm run build`
+writes them anew to `public/THIRD-PARTY-NOTICES.txt`; commit the result. The packages are
+read out of the bundle, so there is no list to keep, and one that brings no licence file
+stops the build. Three things need a hand:
+
+- **A copyleft licence** needs a discussion first, since it could change the terms of the
+  whole project.
+- **A font** is served and not bundled, so add it to `scripts/notices.mjs` yourself, with its
+  licence in `public/fonts/`. Under the SIL Open Font License, a font that was cut down may
+  not keep a reserved name, which is why the headline's is called "Convert Display".
+- **`@types/node` stays at the oldest Node supported here.** With newer types, a function
+  that Node 20 does not have would pass the type check. To use one, raise `engines` in
+  `package.json` along with it.
 
 ## Releasing
 
-The tarball npm receives is not this tree. `prepack` runs `scripts/build-cli.mjs`,
-which bundles `src/cli.ts` into `dist-cli/cli.mjs` with everything in
-`dependencies` left external, so an installed copy runs JavaScript and never
-sees tsx or esbuild. `npm pack --dry-run` shows exactly what would go: five
-files, the sources not among them.
+For the maintainer. A tag starts `.github/workflows/release.yml`, which stops unless the tag,
+`package.json` and `CITATION.cff` name the same version and the commit is on `main`.
 
-Pushing a tag starts `.github/workflows/release.yml`. Three things have to agree
-or it stops: the tag, `package.json` and `CITATION.cff`. So does the commit, which
-has to be on `main`.
-
-1. Give the version its own heading and date in `CHANGELOG.md`, and set it in
-   `package.json`, `package-lock.json` and `CITATION.cff`. Merge that.
-2. Rehearse with `gh workflow run release.yml`. It builds and packs, and asks npm
-   whether it would take the file, without sending it.
+1. Give the version its own heading and date in `CHANGELOG.md`, set it in `package.json`,
+   `package-lock.json` and `CITATION.cff`, and merge that.
+2. Rehearse with `gh workflow run release.yml`. It builds and packs, and asks npm whether it
+   would take the file, without sending it.
 3. `git tag -s v0.5.0 -m 'convert.in 0.5.0' && git push origin v0.5.0`
+4. Approve the version under Staged Packages on npmjs.com, or with `npm stage approve`. Until
+   then nobody can install it.
 
-One job builds the tarball once. Another attaches it to a GitHub release, with
-this version's part of the changelog as the notes; a published release is
-immutable, so a mistake in it is mended by the next version. The third stages the
-same file on npm, where nobody can install it yet. The last step is a person's:
-approve it under Staged Packages on npmjs.com, or with `npm stage approve`, which
-both ask for a second factor.
+The workflow builds the package once, attaches it to a GitHub release with this version's
+part of the changelog, and stages the same file on npm. A published release cannot be
+changed; a mistake is mended by the next version. There is no npm token to keep: npm trusts
+the workflow by its file name, so renaming the file stops publishing until the setting on
+npmjs.com follows.
 
-There is no npm token in this repository: the workflow mints a short-lived OIDC
-one and npm attaches a provenance attestation naming the commit it was built from.
-That trust relationship is configured in the package's settings on npmjs.com and
-names the workflow by its filename, so renaming that file stops publishing until
-the setting follows.
-
-## Scope
-
-Two things are deliberately absent and are unlikely to be accepted: anything
-that uploads a file, and anything that requires a server. The privacy claim is
-tested, not promised, and both would break it.
+The package holds one bundled file, made by `scripts/build-cli.mjs`, and not the source.
+`npm pack` leaves it in `dist-cli/`, and as long as it is there, `bin/convert.in.mjs` runs it
+and not `src/`.

@@ -176,12 +176,12 @@ def examples(work):
     """
     files = work / 'files'
     files.mkdir()
-    for name in ('photo', 'foto', 'logo', 'shot', 'shot-1', 'shot-2'):
+    for name in ('photo', 'foto', 'logo', 'signature', 'shot', 'shot-1', 'shot-2'):
         (files / f'{name}.png').write_bytes(png(300, 200))
     # One picture for *.avif, on purpose: a glob does not say how many it finds.
     run('convert', files / 'photo.png', '--to', 'avif')
     run('convert', files / 'photo.png', '--to', 'jpeg', '-o', files / 'scan-1.jpg')
-    run('images', *[files / 'shot.png'] * 12, '-o', files / 'scan.pdf')
+    run('images', *[files / 'shot.png'] * 12, '--size', 'a4', '-o', files / 'scan.pdf')
     run('protect', files / 'scan.pdf', '--open-password', 'hunter2', '-o', files / 'locked.pdf')
     for source, copies in {
         'scan-1.jpg': ['scan-2.jpg'],
