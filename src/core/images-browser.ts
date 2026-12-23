@@ -5,8 +5,8 @@
  * ships, they are native code rather than WebAssembly, and createImageBitmap
  * runs them off the main thread. So it goes first, and the WebAssembly
  * decoders are the fallback for what this particular browser cannot read -
- * JPEG XL outside Safari, AVIF on anything old enough - and for what a canvas
- * cannot give back as it was.
+ * JPEG XL or AVIF, in one that is old enough - and for what a canvas cannot
+ * give back as it was.
  */
 import { canvasIsExact, CanvasHidden, CanvasTooSmall, pixelsFrom, SLIGHT } from './canvas.ts'
 import {

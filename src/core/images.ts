@@ -2,10 +2,11 @@
  * Image format conversion.
  *
  * Every codec here is the same WebAssembly build in both places this project
- * runs, so a file converted in the browser and the same file converted at the
- * command line come out byte for byte identical. The encoders are the ones
- * Squoosh settled on after measuring: MozJPEG, libwebp, libavif, libjxl and
- * Oxipng, packaged as @jsquash and licensed Apache-2.0.
+ * runs: MozJPEG, libwebp, libavif, libjxl and Oxipng, taken from Squoosh,
+ * packaged as @jsquash and licensed Apache-2.0. In Chrome, a PNG, JPEG or WebP
+ * made out of one of those three is the same as at the command line, byte for
+ * byte. AVIF and JPEG XL are written on several threads there and on one here,
+ * which changes the bytes and not what the picture looks like.
  *
  * They are loaded on demand. The AVIF encoder alone is 3.5 MB, and nobody
  * should pay for it to convert a PNG to a JPEG.

@@ -1,192 +1,176 @@
 # How it is built
 
-Why the interface looks the way it does, what the first paint costs, and the
-four decisions inside the PDF work that took the longest to get right. None
-of this is needed to use the tools; it is here for anyone reading the source.
+Why things are the way they are, for anyone reading or changing the source. Nothing here is
+needed to use the tools.
 
-## Design
+## One core, two ways in
 
-Three sections: what the interface is made of, the type and spacing it is set
-on, and how both survive a phone.
+`src/core/` takes bytes and returns bytes, and does not know whether a page or a terminal is
+asking. That is why the window and the command line can run the same code: both are thin
+layers on top of it.
 
-### Look
+Some jobs are done in one place only, so that they cannot be done in two ways:
 
-Apple's current design language: translucent layers over a backdrop, radii that
-nest concentrically (an inner radius is its parent's minus the padding between
-them), and controls sized the way a Mac sizes them.
+| Where                              | What goes through it                                                                     |
+| ---------------------------------- | ---------------------------------------------------------------------------------------- |
+| `assemblePages` in `pdf-pages.ts`  | Merge, select, split, reorder, duplicate and delete: each is a list of pages in an order |
+| `openPdf` in `pdf-security.ts`     | Every PDF that is worked on                                                              |
+| `embedPicture` in `pdf-picture.ts` | Every picture that goes into a PDF, so that its colours come along                       |
+| `canvas.ts`                        | Every canvas that is read back, since not all of them tell the truth                     |
+| `parts.ts`                         | Every tool, codec and decoder fetched later, so that a failed download is called one     |
+| `eachFile` in `pile.ts`            | Every pile of files, so that one bad file costs only itself                              |
 
-The backdrop is a photograph of a sky, which is what the glass has to refract.
-Everything above it is white at partial opacity, so the surfaces take their
-colour from what is behind them rather than from a token. One accent, `#0d6ee0`,
-is spent only on what a person acts on: the primary button, the current
-selection, the active tool, the focus ring. It measures 4.87:1 against the white
-it carries, which clears WCAG 2.2 AA for text of any size.
+## Pictures
 
-Depth does the rest: layered shadows, a lit top edge on every pane, and a 4.5%
-film of SVG noise so the large soft gradients do not band on 8-bit displays.
+### Colours
 
-One palette, declared once. There is no dark variant to keep in sync and no
-switch to keep both honest under: the window is glass over a photograph, and a
-dark palette has nothing to be underneath it.
+A camera or a good screen knows stronger colours than the web does, and a picture saved in
+them says so in a profile. The codecs hand out the numbers and drop the profile, and
+without it the same numbers are a paler picture. So a conversion works the profile into the
+pixels (`colour.ts`) and writes plain sRGB. A picture that goes into a PDF keeps its
+numbers, and its profile becomes its colour space there.
 
-The three accessibility settings Apple's own glass was criticised for ignoring
-are honoured: `prefers-reduced-transparency` drops the blur and makes surfaces
-opaque, `prefers-contrast: more` strengthens borders and secondary text, and
-`prefers-reduced-motion` removes the transitions.
+This follows profiles made of a curve for each channel and a matrix, such as Display P3 and
+Adobe RGB. In a conversion, a profile made of a table, which belongs to a printer or a
+scanner, leaves the numbers as they are.
 
-### Scale
+### What a canvas gives back
 
-Type follows the macOS text styles, named as Apple names them: caption 11,
-footnote 12, body 13, headline 15, title 17, display 21. Body is 13 because that
-is what a Mac window uses. Spacing and control heights sit on the 4pt grid.
+In the window, the browser opens a picture and a canvas hands out its pixels. That is fast,
+and a browser knows more formats than the codecs here, but it is not exact:
 
-The golden ratio is used where it does real work and not as a grid: the display
-step is body x 1.618, and the empty-state icon nests 40 inside 64. Line length is
-capped in `ch` rather than pixels, because that is what readability depends on.
+- A canvas keeps a colour multiplied by how solid it is, so the colour of a half
+  transparent pixel comes back rounded.
+- Drawings give a computer away, so some browsers change what a page reads back: the lowest
+  bits, or in Firefox with `privacy.resistFingerprinting` all of it.
 
-### Responsive
+So a picture with transparency is read by the project's own codec, and so is every picture
+in a browser that does not give a small test card back as it was drawn. Some things only a
+canvas can do: GIF, BMP, ICO and SVG, and drawing the pages of a PDF. In a browser that
+hides it, those end in a sentence instead of a file full of noise.
 
-One layout, three shapes:
+### The first frame of an animation
 
-| Width        | Shape                                                                                    |
-| ------------ | ---------------------------------------------------------------------------------------- |
-| `< 640px`    | Edge to edge, no window chrome, two tile columns, toolbars scroll sideways behind a fade |
-| `640–1023px` | Floating window, sidebar still behind the menu button                                    |
-| `>= 1024px`  | Sidebar pinned open                                                                      |
+A browser takes the first frame of an animated WebP by itself. The WebP decoder here refuses
+the whole file, so `firstFrame` in `image-meta.ts` lifts the first frame out and hands it
+over as a still picture, which then goes to its place on the canvas of the animation.
 
-Below 1024px the sidebar becomes a drawer rather than a second navigation: it is
-the same component, so there is one thing to keep correct. The drawer is a
-native `<dialog>` opened with `showModal()`, which is where the modal role, the
-focus trap, the inert background, Escape and the return of focus to the button
-that opened it all come from without being written. Picking a tool closes it,
-and so does crossing back above 1024px.
-
-On a coarse pointer every control grows to the 44px minimum touch target, and
-the per-tile remove button stops hiding behind hover, since there is no hover to
-reveal it. The viewport uses `dvh` so a phone's disappearing toolbar cannot crop
-the footer, and `env(safe-area-inset-*)` keeps the interface clear of notches.
-
-## Performance
-
-The page has to be a page before the application is one. Everything below is
-measured against `dist/`, served gzipped with the headers this project ships.
-
-- **The hero is in the HTML.** `scripts/prerender.mts` renders the same
-  component the app mounts and writes it into `dist/index.html`, so the largest
-  paint is text the browser already has rather than something React has yet to
-  produce. React mounts over the top and replaces those nodes with its own; the
-  two agree because they are the same component, and the entrance animation is
-  suppressed on the replacements so nothing moves twice.
-- **The stylesheet is inlined.** It is 9.9 kB gzipped and it blocks the first
-  paint, so as a separate file it cost a round trip before the browser knew what
-  the page looked like, and another before it learned the fonts existed. There
-  is one HTML page here and the CSS is rebuilt with it, so there was nothing to
-  lose by giving up its cache entry. The first response is 12.2 kB gzipped and
-  carries the whole first screen.
-- **The bundle waits for it.** The 76 kB gzipped entry chunk is loaded from
-  `boot.js` on `load`, with a two-second timer behind it in case `load` never
-  fires. It is a file rather than an inline script because the CSP allows
-  neither inline script nor `eval`, and three lines are not worth weakening it
-  for.
-- **A PDF writer is not downloaded to convert a PNG.** pdf-lib is 278 kB
-  gzipped and shared by seven of the ten tools, so it landed in the chunk they
-  have in common, which is also the one the image converter needs. It is named
-  as its own group in `vite.config.ts` instead. pdf.js is larger still, and its
-  worker is now configured inside the module that opens it rather than at
-  start-up, so it is fetched by the tools that rasterise and by nobody else.
-- **Two typefaces, both cut down and served from here.** No third-party font
-  host, which the CSP would refuse anyway. The display italic exists for one
-  line of the page, so it is subset to the twenty-two characters the two
-  headlines spell: 39 KiB becomes 7 KiB, and `test/display-font.test.ts` fails
-  if the headline is ever reworded past that alphabet.
-
-Lighthouse against that build, emulated mobile, throttled: **99** performance,
-**100** accessibility, **100** best practices, **100** SEO. Largest paint 2.1 s,
-total blocking time 0 ms, layout shift 0.018.
-
-## How it works
-
-Four decisions inside `src/core` that a person meets only when they are wrong.
+## PDFs
 
 ### The page a reader sees, not the page the file describes
 
-A page carries a MediaBox saying how big the sheet is and, often, a CropBox
-saying how much of it to display. Where the two differ the CropBox wins, and
-everything outside it is simply not drawn: a 600-point page cropped to its
-middle 300 is a 300-point page to everybody but the file itself. Neither box has
-to start at the origin either.
-
-`visibleBox` answers that question once, and `info`, `watermark`, `number`,
-`sign` and `resize` all ask it rather than reading the sheet. The same idea runs
-through `/Rotate`: a page stored sideways is measured the way it is looked at.
-Both are the kind of thing that is invisible until it is wrong, and then the
-page number is drawn onto a part of the sheet nobody can see.
+A page carries a MediaBox saying how big the sheet is and, often, a CropBox saying how much
+of it to show. A 600-point page cropped to its middle 300 is a 300-point page to everybody
+but the file itself, and neither box has to start at the origin. `visibleBox` answers that
+question once, and `info`, `watermark`, `number`, `sign` and `resize` all ask it. The same
+goes for `/Rotate`: a page stored sideways is measured the way it is looked at. Get either
+wrong, and the page number lands on a part of the sheet nobody can see.
 
 ### One sheet for every page
 
-A PDF does not require one page size: every page carries its own box, and a
-document assembled from a scan, an export and a downloaded form quite legally
-holds three. That is fine on screen and chaos on paper, where the printer
-rescales, shifts the margins or changes tray at every size change.
-
-`resize`, and the **Sheet** control in Organize, put them all on one. The
-content is scaled to fit and centred rather than stretched, so nothing changes
-shape and nothing is cropped, and annotations are scaled with it — a comment
-that stays where it was is a comment pointing at the wrong line. The default
-turns the sheet to match each page, so a landscape chart does not come back
-letterboxed between two white bands, and a page stored sideways is measured the
-way it is looked at rather than the way its box happens to be written.
+A document put together from a scan, an export and a downloaded form can hold three page
+sizes. That is fine on screen and a nuisance on paper. `resize`, and **Sheet** in Organize,
+put every page on one: the content is scaled to fit and centred, never stretched or cropped,
+and annotations move with it. By default the sheet turns to match each page, so a landscape
+chart does not end up between two white bands.
 
 ### Bookmarks come with their pages
 
-A PDF's table of contents is a tree hanging off the catalogue, and every entry
-names its page by reference. Copying pages into a new document does not bring
-it: the references point at objects that are no longer part of anything, so
-merging or extracting silently throws the whole outline away. That is the
-complaint on every forum thread about merging PDFs, and it is why Sejda sells
-keeping them as a feature.
-
-`assemblePages` rebuilds the tree against the pages that actually came across,
-so merge, select, split and reorder all keep it without knowing they do. Merging
-lays the sources' outlines end to end. Reordering moves each entry with its
-page. An entry whose page was left out is dropped rather than pointed somewhere
-plausible, because a bookmark that jumps to the wrong chapter is worse than one
-that is missing: only the second is noticed. Destinations written out in full
-and destinations referred to by name through the `/Names /Dests` tree are both
-resolved, since plenty of writers choose the second.
-
-`npm run test:cli` reads the result back with pypdf, which shares no code with
-what wrote it.
+The table of contents of a PDF is a tree beside the pages, and every entry names its page by
+reference. Copying pages into a new document leaves those references pointing at nothing, so
+`assemblePages` builds the tree again from the pages that came across. Merging lays the
+trees end to end. An entry whose page was left out is dropped. That it is missing gets
+noticed; that it jumps to the wrong chapter would not.
 
 ### Redaction that removes what it covers
 
-A black rectangle drawn over a paragraph hides nothing. PDF renders in layers,
-so the characters underneath survive the shape on top of them, still selectable
-and still copyable; that is how the details behind the bars in the Manafort
-filings were read, and the same mistake is made every week.
+A black rectangle drawn over a paragraph hides nothing: the text underneath can still be
+selected and copied. What this project can do, and prove, is to stop the page being text.
+Each page is drawn as a picture, the rectangles are painted onto it, and the document is
+built again from the pictures, without the old objects and without the metadata.
 
-The only removal this project can make and then prove is to stop the page being
-text at all. Each page is rendered to pixels, the rectangles are painted onto
-those pixels, and the document is rebuilt from the images. There is no text
-object left to select, no vector path to lift and no earlier revision to
-recover, because the objects that held them are not carried across. The
-information dictionary and the XMP packet go too, since a redacted document that
-still names its author has only moved the leak.
+The price is that nobody can search or select the text any more, and that the file is
+usually larger. The browser suite checks the claim on the bytes: no text can be extracted
+from any page, and the words are nowhere in the file.
 
-What that costs is stated in the tool rather than buried here: the text stops
-being searchable and selectable for the recipient as well, and the file is
-usually larger. Both are the price of the guarantee, not a defect in it.
+### Smaller, and otherwise the same
 
-Two ways to say where. Dragging suits a signature, a photograph or a corner of a
-scan. Searching suits what dragging is worst at — a name that appears forty
-times across nineteen pages, which is a job somebody will get wrong once, and
-once is all it takes. Searching also works without a pointer, which dragging
-cannot. A scanned page carries no text, so nothing is found there and the
-rectangle has to be drawn.
+`compress` writes the JPEGs inside a document again at a lower quality, and nothing else. The
+document goes on saying what the numbers in a picture mean and which way up it stands. So a
+picture is written with as many channels as it had, and it is neither turned nor put into
+other colours on the way.
 
-The browser suite proves the claim from the bytes out rather than restating it:
-it redacts a document and then checks that no text can be extracted from any
-page and that none of the original words appear anywhere in the file.
+## The first paint
+
+Sizes are gzipped and from December 2026. `npm run build` prints today's.
+
+- **The headline is in the HTML.** `scripts/prerender.mts` writes it into `dist/index.html`
+  with the component the app itself uses, so the first screen needs no script. The
+  stylesheet is in there as well, and the whole response is about 13 kB.
+- **The app waits for the page.** `boot.js` asks for it (84 kB) on `load`, or after two
+  seconds if something never arrives. It is a file of its own because the policy allows no
+  inline script.
+- **Everything else comes when it is needed:** a tool when it is opened, a codec when a
+  picture asks for it. pdf-lib (244 kB) has a chunk to itself in `vite.config.ts`, so
+  converting a picture does not fetch it. pdf.js (132 kB, and 378 kB for its worker) comes
+  with the tools that show pages. The largest part is the AVIF encoder, 1.1 MB.
+- **Two typefaces, both cut down and served from here.** The italic is used in the headline
+  only, so its file holds the 22 characters the two languages need there, in 7 kB.
+  `test/display-font.test.ts` fails when a new headline needs another one.
+
+## The interface
+
+The window is glass over a photograph of a sky: white at partial opacity, so it takes its
+colour from what is behind it. That is also why there is one palette and no dark one. The
+single accent, `#0d6ee0`, marks what a person can act on, and has a contrast of 4.86:1
+against white. `prefers-reduced-transparency` makes the glass solid,
+`prefers-contrast: more` darkens borders and secondary text, and `prefers-reduced-motion`
+takes the movement out.
+
+Type follows the text styles of macOS, 11 to 21 pixels with 13 for body text, and one step
+larger on a phone. The golden ratio sets a few of the sizes: the largest step is 13 x 1.618,
+and the icon of an empty tool is 40 inside 64.
+
+| Width           | Shape                                                      |
+| --------------- | ---------------------------------------------------------- |
+| below 640 px    | Edge to edge, two pages side by side on a phone            |
+| 640 to 1,023 px | A floating window, with the tools behind a **Menu** button |
+| from 1,024 px   | The list of tools stays open                               |
+
+The menu is the same list in a `<dialog>` opened with `showModal()`, which brings the focus
+trap, Escape and the return of the focus without any code here. On a touch screen buttons
+and fields are 44 pixels high, and the button that removes a page is always there, since
+there is no hover to reveal it.
+
+## Limits
+
+- **No OCR.** Tesseract would fit: it runs as WebAssembly, under Apache-2.0. But it fetches
+  its language data from another server, or this project would have to ship it for every
+  language.
+- **No Office formats.** Turning a `.docx` into a PDF takes LibreOffice on a server, and
+  there is no server.
+- **Compressing stops at the pictures.** Fonts and page contents stay as they are.
+  Ghostscript and MuPDF do more, and both are under the AGPL, whose terms would then reach
+  this whole project.
+- **No worker around pdf-lib.** A very large job freezes the tab while it runs.
+- **A JPEG goes into a PDF byte for byte, everything else without loss.** pdf-lib takes JPEG
+  and PNG, so the other formats become a PNG on the way.
+- **Scaling, but no cropping.** Choosing which part of a picture to keep would need an
+  interface of its own.
+- **Watermarks and page numbers are Latin-1 only.** They use the Helvetica that PDF readers
+  bring along, so no font has to be shipped. Other text is refused with a message.
+- **Form fields stay behind when pages are copied,** which merging, selecting and splitting
+  do. The page takes a field's box along, but not the form that gives it a name and a value.
+- **Restrictions do not survive an edit.** A file that opens without a password but forbids
+  printing, for example, opens in every tool here, and what comes out forbids nothing.
+- **A signature is a picture.** It proves neither who signed nor that nothing was changed. A
+  digital signature needs a certificate and is another feature.
+- **Splitting takes one document.** A pile of them would be folders of folders with no
+  obvious names.
+- **Pages cannot be picked across a pile** in the window: page 3 of one document is not page
+  3 of the next. At the prompt, `--pages` is read for each document by itself.
+- **The darkest tones of a JPEG XL are read a shade too dark.** Its decoder is off by one
+  level out of 255 there. The files written here are exact.
 
 ---
 
