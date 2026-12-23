@@ -293,6 +293,18 @@ def talkative_pdf():
     return bytes(out)
 
 
+def long_pdf():
+    """Enough in it that something else can happen while it is read: more pages
+    than the other documents have, and more objects than are read in one go."""
+    writer, out = PdfWriter(), io.BytesIO()
+    for _ in range(12):
+        writer.add_blank_page(width=200, height=200)
+    for _ in range(120):
+        writer.add_outline_item('An entry', 0)
+    writer.write(out)
+    return out.getvalue()
+
+
 # Runs as a real same-origin script. Anything driven through page.evaluate goes
 # in over the automation channel, which is exempt from CSP and would report a
 # pass whatever the policy said.
@@ -319,6 +331,7 @@ def main():
 
     (FIXTURES / 'cjk.pdf').write_bytes(cjk_pdf())
     (FIXTURES / 'talkative.pdf').write_bytes(talkative_pdf())
+    (FIXTURES / 'long.pdf').write_bytes(long_pdf())
     # One name changed inside a real encryption dictionary, and the streams it
     # covers stop being covered. The byte-level proof that this leaves a
     # readable document behind lives in test/encryption-audit.py; here it only
@@ -386,6 +399,318 @@ def draw(page, pad):
         page.mouse.move(box['x'] + 40 + step * (box['width'] - 80) / 11,
                         box['y'] + box['height'] / 2 + (20 if step % 2 else -20))
     page.mouse.up()
+
+
+# Whatever takes a tool a while goes through one of these, so closing the gate
+# at some of them holds it up half way, for as long as something else has to
+# happen first. The addresses of what the page keeps in memory are written down
+# along the way.
+GATE = """
+  const gate = (window.gate = {
+    closed: [],
+    waiting: [],
+    held: new Set(),
+    open() {
+      this.closed = []
+      for (const go of this.waiting.splice(0)) go()
+    },
+  })
+  const wrap = (owner, name, around) => {
+    const real = owner[name]
+    owner[name] = function (...how) {
+      return around(() => real.apply(this, how), how)
+    }
+  }
+  const hold = (owner, name) =>
+    wrap(owner, name, (go, [, wait]) =>
+      gate.closed.includes(name) && !(name === 'setTimeout' && wait)
+        ? new Promise((done) => gate.waiting.push(() => done(go())))
+        : go(),
+    )
+  hold(Blob.prototype, 'arrayBuffer')
+  hold(window, 'fetch')
+  hold(window, 'setTimeout')
+  hold(Worker.prototype, 'postMessage')
+  hold(HTMLCanvasElement.prototype, 'toBlob')
+  wrap(URL, 'createObjectURL', (go) => {
+    const url = go()
+    gate.held.add(url)
+    return url
+  })
+  wrap(URL, 'revokeObjectURL', (go, [url]) => {
+    gate.held.delete(url)
+    go()
+  })
+"""
+
+# A picker is gone while a tool is reading, but files can be dropped at any time.
+DROP = """(tool, files) => {
+  const dataTransfer = new DataTransfer()
+  for (const [name, bytes] of files)
+    dataTransfer.items.add(new File([Uint8Array.from(atob(bytes), (at) => at.charCodeAt(0))], name))
+  tool.firstElementChild.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer }))
+}"""
+
+# What comes late changes the screen once more, so this waits until nothing does.
+QUIET = """(tool) => new Promise((done) => {
+  let still = setTimeout(done, 400)
+  new MutationObserver(() => {
+    clearTimeout(still)
+    still = setTimeout(done, 400)
+  }).observe(tool, { subtree: true, childList: true, characterData: true, attributes: true })
+  setTimeout(done, 20000)
+})"""
+
+# All that can be set, by the words it goes by. A box in a form does nothing
+# until the form is sent.
+SETTINGS = """(tool) => Object.fromEntries(
+  [...tool.querySelectorAll('select, input:not([type=file]), [role=radio][aria-checked=false]')]
+    .filter((it) => !it.form)
+    .map((it) => [
+      it.ariaLabel ||
+        it.closest('label')?.innerText ||
+        [it.closest('[role=group]')?.ariaLabel, it.role && it.innerText].filter(Boolean).join(': '),
+      it,
+    ]),
+)"""
+
+
+class Window:
+    """The app on a page of its own, where a tool can be held up in its work."""
+
+    def __init__(self, browser, tool):
+        self.page, self.current = opened(browser, tool, GATE)
+        self.offered = self.button(re.compile('^Download'))
+        self.clear = self.button('Clear').first
+        self.tool(tool)
+
+    def tool(self, name):
+        self.page.get_by_role('button', name=name).first.click()
+        self.current.locator('input[type=file]').first.wait_for(state='attached')
+
+    def button(self, name):
+        return self.current.get_by_role('button', name=name, exact=True)
+
+    def drop(self, *names):
+        self.current.evaluate(DROP, [
+            [name, base64.b64encode((FIXTURES / name).read_bytes()).decode()] for name in names])
+
+    def meanwhile(self, first, *then, at=('fetch', 'setTimeout', 'postMessage', 'toBlob')):
+        """Does the rest while the first is held up where it gets to one of
+        these, and hands back what the last of it said."""
+        self.page.evaluate('(at) => { gate.closed = at }', list(at))
+        first()
+        self.page.wait_for_function('() => gate.waiting.length')
+        told = [one() for one in then]
+        self.page.evaluate('gate.open()')
+        return told[-1]
+
+    def quiet(self):
+        self.current.evaluate(QUIET)
+
+
+def the_document_on_the_screen(browser):
+    """Reading a document and working on it take a while, and by the end of it
+    another one can be open, or none."""
+    app = Window(browser, 'Redact PDF')
+    pictures = app.current.locator('img')
+    boxes = app.button(re.compile('^Remove this box'))
+
+    app.meanwhile(lambda: app.drop('long.pdf'), lambda: app.drop('plain.pdf'))
+    app.quiet()
+    check(pictures.count() == 3, f'redaction shows the document opened last ({pictures.count()})')
+    cover = app.button('Cover the whole page').first
+    cover.click()
+    app.meanwhile(app.button('Redact').click, cover.click)
+    app.quiet()
+    check((boxes.count(), app.offered.count()) == (2, 0),
+          f'a box drawn while it works leaves nothing to download ({boxes.count()})')
+    app.current.get_by_role('textbox').fill('page 1')
+    app.meanwhile(app.button('Black out every match').click, lambda: app.drop('cjk.pdf'))
+    app.quiet()
+    check((pictures.count(), boxes.count()) == (1, 0),
+          f'and another document has none of the boxes of the one before it ({boxes.count()})')
+    told = app.meanwhile(lambda: app.drop('cjk.pdf'), app.clear.click,
+                         lambda: said(app.current.get_by_text('Drop a PDF here')), at=['toBlob'])
+    app.quiet()
+    check((told, pictures.count()) == ('Drop a PDF here', 0),
+          f'and a document that was cleared is gone at once and for good ({told!r})')
+
+    app.tool('PDF to images')
+    app.meanwhile(lambda: app.drop('long.pdf'), lambda: app.drop('plain.pdf'), at=['arrayBuffer'])
+    app.quiet()
+    told = app.current.get_by_text(' pages').first.inner_text()
+    check((pictures.count(), told) == (3, 'plain.pdf \u00b7 3 pages'),
+          f'pages to be saved are of the document that is named ({told!r}, {pictures.count()})')
+    app.clear.click()
+
+    app.tool('Organize PDF')
+    app.meanwhile(lambda: app.drop('long.pdf'), lambda: app.drop('plain.pdf'))
+    app.quiet()
+    app.drop('cjk.pdf')
+    app.quiet()
+    first = app.current.get_by_role('checkbox').first.get_attribute('aria-label')
+    check((first, pictures.count()) == ('long \u00b7 1', 16),
+          f'pages come once and in the order they were dropped in ({first!r}, {pictures.count()})')
+    app.meanwhile(lambda: app.drop('plain.pdf'), app.clear.click, lambda: app.drop('long.pdf'))
+    said(app.current.get_by_text(re.compile(r'^([3-9]|1\d) of 12')))
+    app.drop('cjk.pdf')
+    app.quiet()
+    check(pictures.count() == 13, f'and only of those dropped since Clear ({pictures.count()})')
+    app.clear.click()
+
+    # Page 3 of one document is not page 3 of the next, so with two of them there
+    # are no pages to choose from, and with one there are.
+    choice = app.current.get_by_role('combobox', name='Page', exact=True)
+    for tool, choices in (('Stamp PDF', pictures), ('Sign PDF', choice)):
+        app.tool(tool)
+        app.meanwhile(lambda: app.drop('long.pdf'), lambda: app.drop('plain.pdf'))
+        app.quiet()
+        check(choices.count() == 0,
+              f'{tool} has no pages to pick from in two documents ({choices.count()})')
+        app.button('Remove long.pdf').click()
+        app.quiet()
+        alone = choices.count()
+        app.drop('cjk.pdf')
+        app.quiet()
+        check((alone > 0, choices.count()) == (True, 0),
+              f'and those of one until there is another ({alone}, {choices.count()})')
+        app.clear.click()
+
+    app.tool('Convert images')
+    to = app.current.get_by_role('combobox', name='To')
+    app.drop('grey.png')
+    to.select_option('webp')
+    app.meanwhile(app.button('Convert 1 to WEBP').click, lambda: to.select_option('png'))
+    app.quiet()
+    check((app.offered.count(), app.button('Convert 1 to PNG').is_enabled()) == (0, True),
+          'a picture still on its way to one format is not offered as another')
+    again = app.button('Convert 1 to PNG')
+    told = app.meanwhile(again.click, app.clear.click, lambda: app.drop('grey.png'), lambda: said(again))
+    app.quiet()
+    check((told, app.offered.count()) == ('Convert 1 to PNG', 0),
+          f'and one that comes after Clear need not wait for it ({told!r})')
+    app.clear.click()
+
+    app.tool('Protect PDF')
+    password = app.current.locator('[type=password]').first
+    app.drop('long.pdf')
+    password.fill('first')
+    again = app.button('Lock PDF')
+    app.meanwhile(again.click, lambda: password.fill('second'))
+    app.quiet()
+    check((app.offered.count(), password.input_value()) == (0, 'second'),
+          'a password typed while another one locks the file is kept, and that file is not')
+    told = app.meanwhile(again.click, app.button('Remove long.pdf').click,
+                         lambda: app.drop('long.pdf'), lambda: said(again))
+    app.quiet()
+    check((told, app.offered.count()) == ('Lock PDF', 0),
+          f'taking away the only file is as good as Clear ({told!r})')
+    app.clear.click()
+
+    kept = app.page.evaluate('[...gate.held]')
+    check(not kept, f'and nothing that is gone from the screen stays in memory ({len(kept)})')
+    app.page.close()
+
+
+def the_settings_on_the_screen(browser):
+    """A result was made with settings, and the moment one of them is something
+    else there is nothing to download any more."""
+    app = Window(browser, 'Redact PDF')
+
+    def turn(control):
+        kind = control.evaluate('(it) => it.type')
+        if kind == 'select-one':
+            control.select_option(index=control.evaluate('(it) => (it.selectedIndex + 1) % it.length'))
+        elif kind == 'range':
+            control.press('ArrowLeft')
+        elif kind in ('checkbox', 'button'):
+            control.click()
+        else:
+            control.press('7')
+
+    def drops(run, act):
+        run()
+        app.offered.wait_for(timeout=30000)
+        act()
+        return app.offered.count() == 0
+
+    def each(tool, run, passed_over=(), **acts):
+        """Every setting of a tool once, the last on the screen first, because
+        the one at the top decides which others there are."""
+        tried = {what: drops(run, act) for what, act in acts.items()}
+        while True:
+            there = app.current.evaluate_handle(SETTINGS).get_properties()
+            left = [name for name in there if name not in tried and name not in passed_over]
+            if not left:
+                break
+            tried[left[-1]] = drops(run, lambda: turn(there[left[-1]].as_element()))
+        kept = [name for name, dropped in tried.items() if not dropped]
+        check(len(tried) > len(acts) and not kept,
+              f'{tool} takes back its files at any of {len(tried)} changes ({kept})')
+        print('        ' + ', '.join(tried))
+
+    def clicks(*names):
+        return lambda: [app.button(name).first.click() for name in names]
+
+    app.drop('plain.pdf')
+    app.button('Cover the whole page').first.click()
+    each('Redact PDF', clicks('Redact'), ['Word or phrase to black out'],
+         box=clicks('Cover the whole page'), no_box=app.button(re.compile('^Remove this')).last.click)
+
+    app.tool('Stamp PDF')
+    app.drop('plain.pdf')
+    each('Stamp PDF', clicks('Save PDF'), page=app.current.get_by_role('checkbox').first.click)
+
+    app.tool('Sign PDF')
+    app.drop('plain.pdf')
+    pad = app.current.locator('canvas')
+
+    def mark(name='grey.png'):
+        if pad.count():
+            return draw(app.page, pad)
+        app.current.locator('input[type=file]').last.set_input_files(str(FIXTURES / name))
+        app.quiet()
+
+    def sign():
+        mark()
+        clicks('Sign PDF')()
+
+    each('Sign PDF', sign, stroke=mark, no_stroke=app.button('Clear').last.click)
+    app.current.get_by_role('radio', name='Use an image').click()
+    check(drops(sign, lambda: mark('pale.png')), 'and at another picture of a signature')
+    app.current.get_by_role('radio', name='Draw').click()
+    clicks('Sign PDF')()
+    blank = [said(app.current.get_by_role('alert'))]
+    sign()
+    app.clear.click()
+    app.drop('cjk.pdf')
+    of_page = app.current.get_by_role('combobox', name='Page', exact=True).input_value()
+    clicks('Sign PDF')()
+    blank.append(said(app.current.get_by_role('alert')))
+    check(blank == ['Draw a signature first, or bring an image of one.'] * 2,
+          f'a pad that comes back blank is not a signature ({blank})')
+    check(of_page == '', f'nor is the page of one document picked in the next ({of_page!r})')
+
+    app.tool('Protect PDF')
+    app.drop('plain.pdf')
+    password = app.current.locator('[type=password]').first
+
+    def lock():
+        password.fill('one')
+        clicks('Lock PDF')()
+
+    each('Protect PDF', lock)
+
+    app.tool('Compress PDF')
+    app.drop('scan.pdf')
+    each('Compress PDF', clicks('Compress'))
+
+    app.tool('Convert images')
+    app.drop('grey.png')
+    app.current.get_by_role('combobox', name='To').select_option('jpeg')
+    each('Convert images', clicks(re.compile(r'^Convert 1 to')))
+    app.page.close()
 
 
 # What a browser that guards against tracking makes of a value on its way back
@@ -1432,6 +1757,10 @@ def run():
 
         print('== a picture that goes over a canvas ==')
         by_way_of_a_canvas(browser)
+
+        print('== what is offered was made of what is on the screen ==')
+        the_document_on_the_screen(browser)
+        the_settings_on_the_screen(browser)
 
         print('== a part of the page that does not arrive ==')
         lost_parts(browser)

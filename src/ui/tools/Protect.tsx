@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ChangeEvent } from 'react'
 import {
   caveat,
   describeSecurity,
@@ -9,7 +9,7 @@ import {
   type Security,
 } from '../../core/pdf-security.ts'
 import { humanSize } from '../../core/units.ts'
-import { FileList, useBatch, type Item } from '../batch.tsx'
+import { FileList, useBatch, useForgetOnChange, type Item } from '../batch.tsx'
 import { FilePicker } from '../Dropzone.tsx'
 import { Spacer, Workspace } from '../Workspace.tsx'
 import {
@@ -38,6 +38,18 @@ export function Protect() {
   const [printing, setPrinting] = useState<PrintingLevel>('high')
   const [changes, setChanges] = useState<ChangesLevel>('any')
   const [copying, setCopying] = useState(true)
+  useForgetOnChange(batch, [printing, changes, copying])
+
+  /**
+   * Passwords are settings too, but only while they are typed. A finished run
+   * empties the fields, and that must not take its own files along.
+   */
+  function typed(change: (password: string) => void) {
+    return (event: ChangeEvent<HTMLInputElement>) => {
+      change(event.target.value)
+      batch.forget()
+    }
+  }
 
   /** Passwords live only in this component's state; nothing is ever persisted. */
   function forgetSecrets() {
@@ -67,7 +79,7 @@ export function Protect() {
   }
 
   async function run(work: (item: Item) => Promise<Uint8Array>, suffix: string) {
-    await batch.run(async (item) => {
+    const finished = await batch.run(async (item) => {
       const bytes = await work(item)
       return {
         result: {
@@ -78,8 +90,9 @@ export function Protect() {
         note: `${t.batch.done} · ${humanSize(bytes.length)}`,
       }
     }, t.protect.working)
-    // The bytes are made by now, so the secrets that made them can go.
-    forgetSecrets()
+    // The bytes are made by now, so the secrets that made them can go. After a
+    // run that was stopped the fields hold what was typed since.
+    if (finished) forgetSecrets()
   }
 
   const loaded = batch.items.length > 0
@@ -164,7 +177,7 @@ export function Protect() {
                   type="password"
                   autoComplete="off"
                   value={password}
-                  onChange={(event) => setPassword(event.target.value)}
+                  onChange={typed(setPassword)}
                 />
               </label>
               <Button
@@ -188,7 +201,7 @@ export function Protect() {
                   type="password"
                   autoComplete="new-password"
                   value={openPassword}
-                  onChange={(event) => setOpenPassword(event.target.value)}
+                  onChange={typed(setOpenPassword)}
                 />
               </label>
               <span className="text-caption text-muted -mt-3.5">{t.protect.openHint}</span>
@@ -201,7 +214,7 @@ export function Protect() {
                   type="password"
                   autoComplete="new-password"
                   value={permissionsPassword}
-                  onChange={(event) => setPermissionsPassword(event.target.value)}
+                  onChange={typed(setPermissionsPassword)}
                 />
               </label>
               <span className="text-caption text-muted -mt-3.5">{t.protect.permissionsHint}</span>

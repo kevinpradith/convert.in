@@ -1033,6 +1033,21 @@ test('a file that fails costs only itself, and is named', async () => {
   assert.equal(await eachFile(['a', 'b'], name, async () => {}), null)
 })
 
+test('a file put behind the others while they are worked through has its turn', async () => {
+  const pile = ['a', 'b']
+  const done: string[] = []
+  const said = await eachFile(
+    pile,
+    (file) => file,
+    async (file) => {
+      if (file === 'b') pile.push('c')
+      done.push(file)
+      if (file === 'a') throw new Error('something else')
+    },
+  )
+  assert.deepEqual([done, said], [['a', 'b', 'c'], 'a: something else'])
+})
+
 test('a document made of many files names every one it could not use', async () => {
   const junk = new TextEncoder().encode('neither a picture nor a document')
   const pictures = [makePng(4, 4), junk, makePng(4, 4), junk]

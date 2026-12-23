@@ -1,10 +1,10 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { canvasToBlob } from '../../core/canvas.ts'
 import { signPdf } from '../../core/pdf-sign.ts'
 import { CORNERS, type Corner } from '../../core/pdf-stamp.ts'
 import { pageCount } from '../../core/pdf-pages.ts'
 import { humanSize } from '../../core/units.ts'
-import { FileList, useBatch } from '../batch.tsx'
+import { FileList, useBatch, useForgetOnChange } from '../batch.tsx'
 import { FilePicker } from '../Dropzone.tsx'
 import { Spacer, Workspace } from '../Workspace.tsx'
 import {
@@ -50,27 +50,25 @@ export function Sign() {
   const [pages, setPages] = useState(0)
   const pad = useRef<HTMLCanvasElement>(null)
   const drawing = useRef(false)
+  const loaded = batch.items.length > 0
+  useForgetOnChange(batch, [source, uploaded, position, width, page])
 
-  async function open(files: File[]) {
-    const added = await batch.add(files)
-    const total = batch.items.length + added.length
-    setPage('')
-    if (total === 1 && added[0]) {
-      try {
-        setPages(await pageCount(added[0].bytes))
-      } catch (failure) {
-        batch.setError(message(failure))
-      }
-    } else {
+  useLayoutEffect(() => {
+    if (!batch.only) return
+    let wanted = true
+    pageCount(batch.only.bytes).then(
+      (count) => wanted && setPages(count),
+      (failure: unknown) => wanted && batch.setError(message(failure)),
+    )
+    return () => {
+      wanted = false
       setPages(0)
+      setPage('')
     }
-  }
+  }, [batch.only?.id])
 
-  function clear() {
-    batch.clear()
-    setPages(0)
-    setPage('')
-  }
+  // The pad is a new and blank one each time it comes onto the screen.
+  useLayoutEffect(() => () => setDrawn(false), [loaded, source])
 
   function context(): CanvasRenderingContext2D | null {
     return pad.current?.getContext('2d') ?? null
@@ -84,6 +82,8 @@ export function Sign() {
     const canvas = pad.current
     const ink = context()
     if (!canvas || !ink) return
+    // What is on the pad is no state React knows of, so this is said by hand.
+    batch.forget()
     // Capture, so a stroke that leaves the canvas mid-signature still lands.
     canvas.setPointerCapture(event.pointerId)
     drawing.current = true
@@ -123,6 +123,7 @@ export function Sign() {
     const canvas = pad.current
     context()?.clearRect(0, 0, canvas?.width ?? 0, canvas?.height ?? 0)
     setDrawn(false)
+    batch.forget()
   }
 
   function useImage(files: File[]) {
@@ -179,13 +180,11 @@ export function Sign() {
     }, t.sign.working)
   }
 
-  const loaded = batch.items.length > 0
-
   return (
     <Workspace
       title={t.tools.sign.label}
       accept={ACCEPT}
-      onFiles={(files) => void open(files)}
+      onFiles={(files) => void batch.add(files)}
       error={batch.error}
       busy={batch.busy}
       empty={
@@ -196,7 +195,7 @@ export function Sign() {
       toolbar={
         loaded ? (
           <>
-            <FilePicker accept={ACCEPT} onFiles={(files) => void open(files)}>
+            <FilePicker accept={ACCEPT} onFiles={(files) => void batch.add(files)}>
               <Button>
                 <PlusIcon />
                 {t.batch.add}
@@ -215,7 +214,7 @@ export function Sign() {
                 { value: 'image', label: t.sign.upload },
               ]}
             />
-            <Button variant="ghost" onClick={clear}>
+            <Button variant="ghost" onClick={batch.clear}>
               {t.clear}
             </Button>
           </>
