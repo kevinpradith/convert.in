@@ -12,6 +12,9 @@ import { explain } from './pdf-errors.ts'
  *
  * Null when everything worked. A file on its own is not named, because it is
  * the only one there is.
+ *
+ * The list is walked as it stands, so a file put at its end meanwhile gets its
+ * turn as well.
  */
 export async function eachFile<T>(
   files: readonly T[],

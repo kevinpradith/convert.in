@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { compressPdf, compressToFit } from '../../core/pdf-compress.ts'
 import { humanSize, sizeChange } from '../../core/units.ts'
-import { FileList, useBatch } from '../batch.tsx'
+import { FileList, useBatch, useForgetOnChange } from '../batch.tsx'
 import { FilePicker } from '../Dropzone.tsx'
 import { Spacer, Workspace } from '../Workspace.tsx'
 import { Button, CompressIcon, DownloadIcon, Field, PlusIcon, Select, Slider } from '../kit.tsx'
@@ -26,12 +26,7 @@ export function Compress() {
   const [quality, setQuality] = useState(55)
   const [maxSide, setMaxSide] = useState('')
   const [target, setTarget] = useState(0)
-
-  /** A result describes the settings that produced it, so a change discards it. */
-  function retune(change: () => void) {
-    change()
-    batch.forget()
-  }
+  useForgetOnChange(batch, [quality, maxSide, target])
 
   async function run() {
     await batch.run(async (item) => {
@@ -112,7 +107,7 @@ export function Compress() {
               <Select
                 aria-label={t.compress.target}
                 value={String(target)}
-                onChange={(event) => retune(() => setTarget(Number(event.target.value)))}
+                onChange={(event) => setTarget(Number(event.target.value))}
               >
                 {TARGETS.map((size) => (
                   <option key={size} value={size}>
@@ -126,17 +121,13 @@ export function Compress() {
             {target === 0 && (
               <>
                 <Field label={t.compress.quality}>
-                  <Slider
-                    label={t.compress.quality}
-                    value={quality}
-                    onChange={(next) => retune(() => setQuality(next))}
-                  />
+                  <Slider label={t.compress.quality} value={quality} onChange={setQuality} />
                 </Field>
                 <Field label={t.compress.maxSide}>
                   <Select
                     aria-label={t.compress.maxSide}
                     value={maxSide}
-                    onChange={(event) => retune(() => setMaxSide(event.target.value))}
+                    onChange={(event) => setMaxSide(event.target.value)}
                   >
                     {LONGEST_SIDES.map((side) => (
                       <option key={side} value={side}>
