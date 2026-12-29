@@ -39,7 +39,6 @@ import {
   protectPdf,
   unlockPdf,
 } from '../src/core/pdf-security.ts'
-import { compressPdf, compressToFit } from '../src/core/pdf-compress.ts'
 import { describeMetadata, stripMetadata } from '../src/core/pdf-metadata.ts'
 import { signPdf } from '../src/core/pdf-sign.ts'
 import { cap, oneLine, tame } from '../src/term.ts'
@@ -72,7 +71,7 @@ import { eachFile } from '../src/core/pile.ts'
 import { humanSize, sizeChange } from '../src/core/units.ts'
 import { numbered, safeName, stem } from '../src/ui/files.ts'
 import { matching } from '../src/ui/Dropzone.tsx'
-import { makePng, pngChunk, withChunk, withSegment } from './fixtures.ts'
+import { makePng, pngChunk, withChunk, withOrientation } from './fixtures.ts'
 
 /* ---------- fixtures, built here so the repo carries no binary blobs ---------- */
 
@@ -84,28 +83,6 @@ function withResolution(png: Uint8Array, dpi: number): Uint8Array {
   data.writeUInt32BE(perMetre, 4)
   data[8] = 1 // unit: metres
   return withChunk(png, 'pHYs', data)
-}
-
-/**
- * A JPEG with an EXIF block holding an orientation tag. Written by hand rather
- * than with a library, so the test knows exactly what the bytes say.
- */
-function withOrientation(jpeg: Uint8Array, orientation: number): Uint8Array {
-  const tiff: number[] = []
-  const put16 = (value: number) => tiff.push(value & 0xff, (value >> 8) & 0xff)
-  const put32 = (value: number) =>
-    tiff.push(value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff, (value >> 24) & 0xff)
-  tiff.push(0x49, 0x49) // little-endian
-  put16(42)
-  put32(8) // the first directory starts straight after this header
-  put16(1) // one entry
-  put16(0x0112) // Orientation
-  put16(3) // SHORT
-  put32(1)
-  put16(orientation)
-  put16(0)
-  put32(0) // no second directory
-  return withSegment(jpeg, 0xe1, Buffer.from([0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff])) // "Exif\0\0"
 }
 
 /**
@@ -1837,93 +1814,6 @@ test('a scaled image keeps its proportions unless told not to', () => {
   assert.throws(() => resizedTo(shape, {}), /width, a height, or both/)
   assert.throws(() => resizedTo(shape, { width: 0 }), /1 or more/)
   assert.throws(() => resizedTo(shape, { height: NaN }), /1 or more/)
-})
-
-test('compressing re-encodes the pictures and leaves everything else alone', async () => {
-  const pixels = { width: 600, height: 400, data: new Uint8ClampedArray(600 * 400 * 4) }
-  for (let at = 0; at < pixels.data.length; at += 4) {
-    pixels.data[at] = (at / 4) % 256
-    pixels.data[at + 1] = 140
-    pixels.data[at + 2] = 200
-    pixels.data[at + 3] = 255
-  }
-  const scan = await imagesToPdf([await encodeImage(pixels, { format: 'jpeg', quality: 95 })])
-
-  const smaller = await compressPdf(scan, { quality: 40 })
-  assert.equal(smaller.images, 1)
-  assert.equal(smaller.replaced, 1)
-  assert.ok(smaller.after < smaller.before / 2, `expected less than half, got ${smaller.after}`)
-  assert.equal((await PDFDocument.load(smaller.bytes)).getPageCount(), 1)
-
-  // Capping the long side is worth more than any quality setting on a scan.
-  const capped = await compressPdf(scan, { maxSide: 200 })
-  assert.ok(capped.after < smaller.after)
-
-  await assert.rejects(compressPdf(scan, { quality: 0 }), /1 to 100/)
-  await assert.rejects(compressPdf(scan, { maxSide: 0 }), /1 or more/)
-})
-
-/**
- * The complaint this answers: a portal wants the file under 500KB and every
- * compressor offers "low, medium, high" instead, so the settings get guessed at
- * until one of them lands.
- */
-test('compressing to a limit keeps trying until the file is under it', async () => {
-  // Noise, because a smooth gradient compresses so well that the first rung
-  // would meet any limit and the ladder would never be exercised.
-  const pixels = { width: 900, height: 700, data: new Uint8ClampedArray(900 * 700 * 4) }
-  let state = 7
-  for (let at = 0; at < pixels.data.length; at += 4) {
-    state = (state * 1103515245 + 12345) & 0x7fffffff
-    pixels.data[at] = state & 0xff
-    pixels.data[at + 1] = (state >> 8) & 0xff
-    pixels.data[at + 2] = (state >> 16) & 0xff
-    pixels.data[at + 3] = 255
-  }
-  const scan = await imagesToPdf([await encodeImage(pixels, { format: 'jpeg', quality: 95 })])
-  assert.ok(scan.length > 300_000, `expected a big fixture, got ${scan.length}`)
-
-  const fitted = await compressToFit(scan, 90_000)
-  assert.ok(fitted.fits, 'it should have got under the limit')
-  assert.ok(fitted.after <= 90_000, `${fitted.after} is over the limit`)
-
-  // A gentler limit should stop earlier on the ladder, so it keeps more detail.
-  const gentle = await compressToFit(scan, 250_000)
-  assert.ok(gentle.fits)
-  assert.ok(
-    gentle.used.quality! > fitted.used.quality!,
-    'a limit that is easy to meet should not reach for the harshest setting',
-  )
-
-  // Already small enough: handed straight back, byte for byte.
-  const untouched = await compressToFit(scan, scan.length + 1)
-  assert.equal(untouched.bytes, scan, 'the original, not a re-encode of it')
-  assert.equal(untouched.replaced, 0)
-
-  // A limit nothing can meet reports the closest it got rather than throwing,
-  // because a file that is nearly small enough is still worth having.
-  const impossible = await compressToFit(scan, 1000)
-  assert.equal(impossible.fits, false)
-  assert.ok(impossible.after < scan.length, 'it still shrank what it could')
-
-  await assert.rejects(compressToFit(scan, 0), /1 or more/)
-})
-
-/**
- * A compressor that hands back a bigger file is worse than one that does
- * nothing, and it is the easy mistake to make: writing the document back out
- * costs a few bytes even when not one image changed.
- */
-test('a PDF with nothing to compress comes back untouched, not larger', async () => {
-  const doc = await PDFDocument.create()
-  for (let page = 0; page < 4; page++) doc.addPage([300, 300])
-  const source = await doc.save()
-
-  const report = await compressPdf(source)
-  assert.equal(report.images, 0)
-  assert.equal(report.replaced, 0)
-  assert.ok(report.after <= report.before, `${report.before} went in, ${report.after} came out`)
-  assert.deepEqual([...report.bytes], [...source], 'the original bytes, byte for byte')
 })
 
 test('signing draws on the last page unless told otherwise', async () => {
