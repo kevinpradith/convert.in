@@ -68,6 +68,7 @@ import {
 } from '../src/core/pdf-stamp.ts'
 import { firstFrame, isMirrored, readImageMeta, turnFor } from '../src/core/image-meta.ts'
 import { eachFile } from '../src/core/pile.ts'
+import { dotted, listed } from '../src/core/text.ts'
 import { humanSize, sizeChange } from '../src/core/units.ts'
 import { numbered, safeName, stem } from '../src/ui/files.ts'
 import { matching } from '../src/ui/Dropzone.tsx'
@@ -658,6 +659,15 @@ test('every writable format agrees with itself about what it is called', () => {
 })
 
 /* ---------- the small shared pieces ---------- */
+
+test('a part that is not there leaves no gap in the line', () => {
+  assert.equal(
+    listed('quality 40', undefined, 'no side over 300px'),
+    'quality 40, no side over 300px',
+  )
+  assert.equal(dotted('3 pages', false, 'locked', ''), '3 pages \u00b7 locked')
+  assert.equal(dotted(undefined), '')
+})
 
 /**
  * Sizes are quoted in the decimal units SI defines. The difference from the
@@ -1887,11 +1897,14 @@ test('a scaled image keeps its proportions unless told not to', () => {
   assert.throws(() => resizedTo(shape, { height: NaN }), /1 or more/)
 })
 
-test('signing draws on the last page unless told otherwise', async () => {
-  const mark = await encodeImage(
+const signature = () =>
+  encodeImage(
     { width: 300, height: 100, data: new Uint8ClampedArray(300 * 100 * 4).fill(180) },
     { format: 'png' },
   )
+
+test('signing draws on the last page unless told otherwise', async () => {
+  const mark = await signature()
   const doc = await PDFDocument.create()
   for (let page = 0; page < 3; page++) doc.addPage([595, 842])
   const source = await doc.save()
@@ -1989,10 +2002,7 @@ test('a page stored sideways is stamped in the corner the reader sees', async ()
 })
 
 test('a signature is measured against the page as it is looked at', async () => {
-  const mark = await encodeImage(
-    { width: 300, height: 100, data: new Uint8ClampedArray(300 * 100 * 4).fill(180) },
-    { format: 'png' },
-  )
+  const mark = await signature()
   const turned = await PDFDocument.create()
   // 400 wide in the file, 600 wide once the reader turns it.
   turned.addPage([400, 600]).setRotation({ type: 'degrees', angle: 90 } as never)

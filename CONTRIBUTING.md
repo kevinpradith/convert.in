@@ -20,15 +20,15 @@ npm run dev                 # the web app, on http://localhost:5173
 npm run cli -- --help       # the command line, from the source
 ```
 
-| Where        | What is in it                                                                     |
-| ------------ | --------------------------------------------------------------------------------- |
-| `src/core/`  | The work itself, shared by both sides. Bytes in, bytes out, no interface          |
-| `src/cli.ts` | The command line on top of it, and `src/help.ts`, its guide in both languages     |
-| `src/ui/`    | The window: one component for each tool, and `i18n.ts` with every text it shows   |
-| `scripts/`   | What a build does beside bundling: licence notices, the first screen, the CLI     |
-| `test/`      | The tests, described [below](#tests)                                              |
-| `public/`    | Files that are served as they are, `_headers` among them                          |
-| `docs/`      | The command line, hosting, and [why things are built this way](docs/internals.md) |
+| Where        | What is in it                                                                      |
+| ------------ | ---------------------------------------------------------------------------------- |
+| `src/core/`  | The work itself, shared by both sides. Bytes in, bytes out, no interface           |
+| `src/cli.ts` | The command line on top of it, and `src/help.ts`, its guide in both languages      |
+| `src/ui/`    | The window: a component for each tool, what they share, and every text (`i18n.ts`) |
+| `scripts/`   | What a build does beside bundling: licence notices, the first screen, the CLI      |
+| `test/`      | The tests, described [below](#tests)                                               |
+| `public/`    | Files that are served as they are, `_headers` among them                           |
+| `docs/`      | The command line, hosting, and [why things are built this way](docs/internals.md)  |
 
 ## Before you open a pull request
 

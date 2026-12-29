@@ -8,25 +8,24 @@ import {
 } from '../../core/pdf-pages.ts'
 import { drawPages } from '../../core/pdf-to-images.ts'
 import { eachFile } from '../../core/pile.ts'
-import { FilePicker } from '../Dropzone.tsx'
-import { PageGrid, reorder, type Tile } from '../PageGrid.tsx'
+import { dotted } from '../../core/text.ts'
+import { PageGrid, reorder, SelectAll, useSelection } from '../PageGrid.tsx'
 import { RangeSelect } from '../RangeSelect.tsx'
-import { Spacer, Workspace } from '../Workspace.tsx'
-import {
-  Button,
-  DownloadIcon,
-  Field,
-  PagesIcon,
-  PlusIcon,
-  RotateIcon,
-  Select,
-  TrashIcon,
-} from '../kit.tsx'
+import { Workspace } from '../Workspace.tsx'
+import { Button, DownloadIcon, Field, RotateIcon, Select, TrashIcon } from '../kit.tsx'
 import { useT } from '../i18n.ts'
-import { message, newId, numbered, readBytes, save, saveAll, stem, toBlob } from '../files.ts'
+import {
+  message,
+  newId,
+  numbered,
+  readBytes,
+  save,
+  saveAll,
+  stem,
+  toBlob,
+  without,
+} from '../files.ts'
 import { useJob } from '../job.ts'
-
-const ACCEPT = '.pdf'
 
 interface Source {
   id: string
@@ -41,7 +40,7 @@ interface Page {
   page: number
   url: string
   rotation: number
-  label: string
+  caption: string
 }
 
 /**
@@ -52,9 +51,10 @@ export function Organize() {
   const t = useT()
   const [sources, setSources] = useState<Source[]>([])
   const [pages, setPages] = useState<Page[]>([])
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const selection = useSelection(pages)
+  const { picked, chosen, pick } = selection
   /** Empty means every page keeps the size it arrived at. */
-  const [paper, setPaper] = useState('')
+  const [paper, setPaper] = useState<Paper | ''>('')
   const [forms, setForms] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const reading = useJob(setError)
@@ -101,7 +101,7 @@ export function Organize() {
             page,
             url,
             rotation: 0,
-            label: `${stem(file.name)} · ${page + 1}`,
+            caption: `${stem(file.name)} · ${page + 1}`,
           }))
           if (hasForm) setForms(true)
           setSources((previous) => [...previous, source])
@@ -115,34 +115,20 @@ export function Organize() {
     })
   }
 
-  function toggle(id: string) {
-    setSelected((previous) => {
-      const next = new Set(previous)
-      if (!next.delete(id)) next.add(id)
-      return next
-    })
-  }
-
   /** With nothing selected, rotation applies to the whole document. */
   function rotate(delta: number) {
     setPages((previous) =>
       previous.map((page) =>
-        selected.size === 0 || selected.has(page.id)
+        picked.length === 0 || selection.has(page.id)
           ? { ...page, rotation: (((page.rotation + delta) % 360) + 360) % 360 }
           : page,
       ),
     )
   }
 
-  function remove(ids: ReadonlySet<string>) {
-    setPages((previous) =>
-      previous.filter((page) => {
-        if (!ids.has(page.id)) return true
-        URL.revokeObjectURL(page.url)
-        return false
-      }),
-    )
-    setSelected(new Set())
+  function remove(gone: string[]) {
+    setPages((previous) => without(previous, gone))
+    pick([])
   }
 
   function clear() {
@@ -152,7 +138,6 @@ export function Organize() {
     setPages([])
     setSources([])
     setForms(false)
-    setSelected(new Set())
     setError(null)
   }
 
@@ -171,7 +156,7 @@ export function Organize() {
         )
         // Sizing is the last step, so it applies to the pages that were kept
         // rather than to every page of every source.
-        return paper === '' ? assembled : resizePages(assembled, { paper: paper as Paper })
+        return paper === '' ? assembled : resizePages(assembled, { paper })
       }),
     )
   }
@@ -180,139 +165,99 @@ export function Organize() {
 
   async function saveOne() {
     setError(null)
-    await building.start(t.organize.building, async () => {
+    await building.start(t.building, async () => {
       const [pdf] = await build([pages])
-      save(toBlob(pdf!, 'application/pdf'), `${baseName}.pdf`)
+      save(toBlob(pdf!), `${baseName}.pdf`)
     })
   }
 
   async function saveSeparately() {
     setError(null)
     await building.start(t.organize.splitting, async () => {
-      const chosen = selected.size > 0 ? pages.filter((page) => selected.has(page.id)) : pages
       const parts = await build(chosen.map((page) => [page]))
       await saveAll(
         parts.map((pdf, index) => ({
-          blob: toBlob(pdf, 'application/pdf'),
+          blob: toBlob(pdf),
           name: `${numbered(baseName, index, parts.length)}.pdf`,
         })),
       )
     })
   }
 
-  const tiles: Tile[] = pages.map((page) => ({
-    id: page.id,
-    url: page.url,
-    caption: page.label,
-    rotation: page.rotation,
-  }))
-
-  const allSelected = selected.size === pages.length && pages.length > 0
-
   return (
     <Workspace
-      title={t.tools.organize.label}
-      accept={ACCEPT}
+      tool="organize"
+      accept=".pdf"
       onFiles={add}
-      error={error}
-      busy={busy}
-      empty={
-        pages.length === 0
-          ? { icon: <PagesIcon />, title: t.organize.emptyTitle, hint: t.organize.emptyHint }
-          : undefined
-      }
-      toolbar={
-        pages.length > 0 ? (
-          <>
-            <FilePicker accept={ACCEPT} onFiles={add}>
-              <Button>
-                <PlusIcon />
-                {t.organize.add}
-              </Button>
-            </FilePicker>
-            <span className="text-muted text-body hidden truncate sm:inline">
-              {t.organize.pages(pages.length)}
-              {sources.length > 1 && ` · ${t.organize.files(sources.length)}`}
-              {selected.size > 0 && ` · ${t.organize.selected(selected.size)}`}
-            </span>
-            <Spacer />
-            <RangeSelect
-              total={pages.length}
-              onSelect={(indices) => setSelected(new Set(indices.map((i) => pages[i]!.id)))}
-            />
-            <Button
-              variant="ghost"
-              onClick={() =>
-                setSelected(allSelected ? new Set() : new Set(pages.map((page) => page.id)))
-              }
-            >
-              {allSelected ? t.deselectAll : t.selectAll}
-            </Button>
-            <Button variant="ghost" onClick={() => rotate(-90)} title={t.organize.rotateLeft}>
-              <span className="-scale-x-100">
-                <RotateIcon />
-              </span>
-            </Button>
-            <Button variant="ghost" onClick={() => rotate(90)} title={t.organize.rotateRight}>
+      loaded={pages.length > 0}
+      add={t.batch.add}
+      count={dotted(
+        t.pages(pages.length),
+        sources.length > 1 && t.organize.files(sources.length),
+        picked.length > 0 && t.selected(picked.length),
+      )}
+      controls={
+        <>
+          <RangeSelect selection={selection} />
+          <SelectAll selection={selection} />
+          <Button variant="ghost" onClick={() => rotate(-90)} title={t.organize.rotateLeft}>
+            <span className="-scale-x-100">
               <RotateIcon />
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={() => remove(selected)}
-              disabled={selected.size === 0}
-              title={t.organize.deleteSelected}
-            >
-              <TrashIcon />
-            </Button>
-            <Button variant="ghost" onClick={clear}>
-              {t.clear}
-            </Button>
-          </>
-        ) : undefined
-      }
-      footer={
-        pages.length > 0 ? (
-          <>
-            <span className="text-muted text-[12px]">
-              {forms
-                ? t.organize.formsWarning
-                : selected.size === 0
-                  ? t.organize.nothingSelected
-                  : t.organize.someSelected(selected.size)}
             </span>
-            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-              <Field label={t.organize.paper}>
-                <Select
-                  aria-label={t.organize.paperLabel}
-                  value={paper}
-                  onChange={(event) => setPaper(event.target.value)}
-                >
-                  <option value="">{t.organize.paperAsIs}</option>
-                  {PAPERS.map((size) => (
-                    <option key={size} value={size}>
-                      {size.toUpperCase()}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Button onClick={saveSeparately} disabled={busy !== null}>
-                {t.organize.saveSeparately}
-              </Button>
-              <Button variant="primary" onClick={saveOne} disabled={busy !== null}>
-                <DownloadIcon />
-                {busy ?? t.organize.save}
-              </Button>
-            </div>
-          </>
-        ) : undefined
+          </Button>
+          <Button variant="ghost" onClick={() => rotate(90)} title={t.organize.rotateRight}>
+            <RotateIcon />
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() => remove(picked.map((page) => page.id))}
+            disabled={picked.length === 0}
+            title={t.organize.deleteSelected}
+          >
+            <TrashIcon />
+          </Button>
+        </>
+      }
+      onClear={clear}
+      busy={busy}
+      error={error}
+      footer={
+        <>
+          <span className="text-muted text-[12px]">
+            {forms
+              ? t.organize.formsWarning
+              : picked.length === 0
+                ? t.organize.nothingSelected
+                : t.organize.someSelected(picked.length)}
+          </span>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Field label={t.organize.paper}>
+              <Select
+                aria-label={t.organize.paperLabel}
+                value={paper}
+                onChange={setPaper}
+                options={[
+                  { value: '', label: t.organize.paperAsIs },
+                  ...PAPERS.map((size) => ({ value: size, label: size.toUpperCase() })),
+                ]}
+              />
+            </Field>
+            <Button onClick={() => void saveSeparately()} disabled={busy !== null}>
+              {t.organize.saveSeparately}
+            </Button>
+            <Button variant="primary" onClick={() => void saveOne()} disabled={busy !== null}>
+              <DownloadIcon />
+              {busy ?? t.savePdf}
+            </Button>
+          </div>
+        </>
       }
     >
       <PageGrid
-        tiles={tiles}
-        selected={selected}
-        onToggle={toggle}
+        tiles={pages}
+        selection={selection}
         onReorder={(dragId, overId) => setPages((previous) => reorder(previous, dragId, overId))}
-        onRemove={(id) => remove(new Set([id]))}
+        onRemove={(id) => remove([id])}
       />
     </Workspace>
   )

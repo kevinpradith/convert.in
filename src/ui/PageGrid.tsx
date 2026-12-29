@@ -1,6 +1,41 @@
 import { useState } from 'react'
-import { CheckIcon, cx } from './kit.tsx'
+import { Button, CheckIcon, CrossIcon, cx } from './kit.tsx'
 import { useT } from './i18n.ts'
+
+/**
+ * Which tiles are picked out of those there are. Asked of what is there rather
+ * than of the ticks, which still name a tile after it has gone.
+ */
+export function useSelection<T extends { id: string }>(things: T[]) {
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set())
+  const picked = things.filter((thing) => ticked.has(thing.id))
+  return {
+    ids: things.map((thing) => thing.id),
+    picked,
+    /** What a tool works on: with nothing picked, that is all of them. */
+    chosen: picked.length > 0 ? picked : things,
+    has: (id: string) => ticked.has(id),
+    pick: (ids: string[]) => setTicked(new Set(ids)),
+    toggle: (id: string) =>
+      setTicked((previous) => {
+        const next = new Set(previous)
+        if (!next.delete(id)) next.add(id)
+        return next
+      }),
+  }
+}
+
+export type Selection = ReturnType<typeof useSelection>
+
+export function SelectAll({ selection: { ids, picked, pick } }: { selection: Selection }) {
+  const t = useT()
+  const all = picked.length === ids.length
+  return (
+    <Button variant="ghost" onClick={() => pick(all ? [] : ids)}>
+      {all ? t.deselectAll : t.selectAll}
+    </Button>
+  )
+}
 
 export interface Tile {
   id: string
@@ -17,14 +52,12 @@ export interface Tile {
  */
 export function PageGrid({
   tiles,
-  selected,
-  onToggle,
+  selection,
   onReorder,
   onRemove,
 }: {
   tiles: Tile[]
-  selected: ReadonlySet<string>
-  onToggle: (id: string) => void
+  selection: Selection
   onReorder?: (dragId: string, overId: string) => void
   onRemove?: (id: string) => void
 }) {
@@ -34,7 +67,7 @@ export function PageGrid({
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-4 p-5">
       {tiles.map((tile, index) => {
-        const isSelected = selected.has(tile.id)
+        const isSelected = selection.has(tile.id)
         return (
           <div
             key={tile.id}
@@ -48,7 +81,7 @@ export function PageGrid({
               if (dragId && dragId !== tile.id) onReorder?.(dragId, tile.id)
             }}
             onDragEnd={() => setDragId(null)}
-            onClick={() => onToggle(tile.id)}
+            onClick={() => selection.toggle(tile.id)}
             // A tile is a selection toggle, and it was reachable only by mouse:
             // there was no way at all to pick out pages from a keyboard. The
             // range box covers whole spans, but not "these three".
@@ -61,7 +94,7 @@ export function PageGrid({
               // Space scrolls the page otherwise, which moves the grid out from
               // under whatever was about to be picked next.
               event.preventDefault()
-              onToggle(tile.id)
+              selection.toggle(tile.id)
             }}
             className={cx(
               'group cursor-pointer select-none rounded-tile',
@@ -116,16 +149,7 @@ export function PageGrid({
                     'touch:h-7 touch:w-7 touch:opacity-100',
                   )}
                 >
-                  <svg
-                    viewBox="0 0 16 16"
-                    width="9"
-                    height="9"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  >
-                    <path d="M4 4l8 8M12 4l-8 8" />
-                  </svg>
+                  <CrossIcon size={9} />
                 </button>
               )}
             </div>

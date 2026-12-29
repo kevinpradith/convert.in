@@ -12,6 +12,7 @@ Requires pypdf. Exits non-zero on the first failing expectation, so it drops
 straight into CI.
 """
 import re, subprocess, sys, pathlib
+from by_hand import pdf_file
 from pypdf import PdfReader, PdfWriter
 from pypdf._encryption import PasswordType
 from pypdf.constants import UserAccessPermissions as UAP
@@ -208,20 +209,13 @@ objects = [
     b'/U <%s> /O <%s> /UE <%s> /OE <%s> /Perms <%s> /P -4 >>'
     % tuple(keymaterial(k) for k in ('U', 'O', 'UE', 'OE', 'Perms')),
 ]
-out = bytearray(b'%PDF-1.7\n%\xe2\xe3\xcf\xd3\n')
-offsets = []
-for number, obj in enumerate(objects, 1):
-    offsets.append(len(out))
-    out += b'%d 0 obj\n' % number + obj + b'\nendobj\n'
-start = len(out)
-out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objects) + 1)
-for offset in offsets:
-    out += b'%010d 00000 n \n' % offset
-out += (b'trailer\n<< /Size %d /Root 1 0 R /Info 6 0 R /Encrypt 7 0 R '
-        b'/ID [<0102030405060708090a0b0c0d0e0f10> <0102030405060708090a0b0c0d0e0f10>] >>\n'
-        b'startxref\n%d\n%%%%EOF\n' % (len(objects) + 1, start))
+made = pdf_file(
+    objects,
+    b'/Info 6 0 R /Encrypt 7 0 R '
+    b'/ID [<0102030405060708090a0b0c0d0e0f10> <0102030405060708090a0b0c0d0e0f10>] ',
+)
 pretend = D / 'pretends-encrypted.pdf'
-pretend.write_bytes(bytes(out))
+pretend.write_bytes(made)
 
 # The premise: this really is readable with no password at all.
 raw = pretend.read_bytes()

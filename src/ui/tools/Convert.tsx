@@ -12,36 +12,19 @@ import {
   resizedTo,
   type ImageFormat,
 } from '../../core/images.ts'
+import { dotted } from '../../core/text.ts'
 import { humanSize, sizeChange } from '../../core/units.ts'
-import { useBatch, useForgetOnChange } from '../batch.tsx'
-import { FilePicker } from '../Dropzone.tsx'
-import { PageGrid, type Tile } from '../PageGrid.tsx'
-import { Spacer, Workspace } from '../Workspace.tsx'
-import {
-  Button,
-  DownloadIcon,
-  Field,
-  PlusIcon,
-  Select,
-  Slider,
-  SwapIcon,
-  TextInput,
-  Toggle,
-} from '../kit.tsx'
+import { Actions, BatchWorkspace, useBatch, useForgetOnChange } from '../batch.tsx'
+import { PageGrid, SelectAll, useSelection } from '../PageGrid.tsx'
+import { Field, Select, Slider, TextInput, Toggle } from '../kit.tsx'
 import { useT } from '../i18n.ts'
-import { message, stem, toBlob } from '../files.ts'
-
-/**
- * Anything a browser can open. The list is what the file picker offers rather
- * than what is enforced: the file's own leading bytes decide that, since phones
- * hand out HEIC photos named .jpg.
- */
-const ACCEPT = '.png,.jpg,.jpeg,.webp,.avif,.jxl,.gif,.bmp,.tif,.tiff,.ico,.heic,.heif,.svg'
+import { message, PICTURES, stem, toBlob } from '../files.ts'
 
 export function Convert() {
   const t = useT()
   const batch = useBatch()
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const selection = useSelection(batch.items)
+  const { chosen } = selection
   const [format, setFormat] = useState<ImageFormat>('webp')
   const [quality, setQuality] = useState(defaultQuality('webp'))
   const [touchedQuality, setTouchedQuality] = useState(false)
@@ -51,21 +34,6 @@ export function Convert() {
   const [width, setWidth] = useState('')
   const [height, setHeight] = useState('')
   useForgetOnChange(batch, [format, quality, lossless, width, height])
-
-  // Asked of what is loaded rather than of the selection, which still names a
-  // tile after it has been removed.
-  const picked = batch.items.filter((item) => selected.has(item.id))
-  const chosen = picked.length > 0 ? picked : batch.items
-  const all = picked.length === batch.items.length
-
-  function add(files: File[]) {
-    void batch.add(files)
-  }
-
-  function clear() {
-    batch.clear()
-    setSelected(new Set())
-  }
 
   /**
    * Changing the target format moves the quality with it unless the slider has
@@ -122,13 +90,16 @@ export function Convert() {
     )
   }
 
-  const loaded = batch.items.length > 0
-  const tiles: Tile[] = batch.items.map(({ id, url, name, bytes, result }) => ({
+  const tiles = batch.items.map(({ id, url, name, bytes, result }) => ({
     id,
     url,
     caption: result
-      ? `${result.name} · ${humanSize(result.size)} · ${t.convert.change(sizeChange(bytes.length, result.size))}`
-      : `${name} · ${humanSize(bytes.length)}`,
+      ? dotted(
+          result.name,
+          humanSize(result.size),
+          t.convert.change(sizeChange(bytes.length, result.size)),
+        )
+      : dotted(name, humanSize(bytes.length)),
   }))
 
   // JPEG is the one target with nowhere to keep transparency, so it is the one
@@ -136,134 +107,79 @@ export function Convert() {
   const flattens = !keepsAlpha(format)
 
   return (
-    <Workspace
-      title={t.tools.convert.label}
-      accept={ACCEPT}
-      onFiles={add}
-      error={batch.error}
-      busy={batch.busy}
-      empty={
-        loaded
-          ? undefined
-          : { icon: <SwapIcon />, title: t.convert.emptyTitle, hint: t.convert.emptyHint }
-      }
-      toolbar={
-        loaded ? (
-          <>
-            <FilePicker accept={ACCEPT} onFiles={add}>
-              <Button>
-                <PlusIcon />
-                {t.convert.add}
-              </Button>
-            </FilePicker>
-            <span className="text-muted text-body hidden truncate sm:inline">
-              {t.convert.count(batch.items.length)}
-            </span>
-            <Spacer />
-            <Button
-              variant="ghost"
-              onClick={() =>
-                setSelected(all ? new Set() : new Set(batch.items.map((item) => item.id)))
-              }
-            >
-              {all ? t.deselectAll : t.selectAll}
-            </Button>
-            <Button variant="ghost" onClick={clear}>
-              {t.clear}
-            </Button>
-          </>
-        ) : undefined
-      }
+    <BatchWorkspace
+      tool="convert"
+      batch={batch}
+      accept={PICTURES}
+      add={t.pictures.add}
+      count={t.pictures.count(batch.items.length)}
+      controls={<SelectAll selection={selection} />}
       footer={
-        loaded ? (
-          <>
-            <Field label={t.convert.format}>
-              <Select
-                aria-label={t.convert.format}
-                value={format}
-                onChange={(event) => chooseFormat(event.target.value as ImageFormat)}
-              >
-                {IMAGE_FORMATS.map((one) => (
-                  <option key={one} value={one}>
-                    {one.toUpperCase()}
-                  </option>
-                ))}
-              </Select>
+        <>
+          <Field label={t.convert.format}>
+            <Select
+              value={format}
+              onChange={chooseFormat}
+              options={IMAGE_FORMATS.map((one) => ({ value: one, label: one.toUpperCase() }))}
+            />
+          </Field>
+
+          {format !== 'png' && (
+            <Field label={t.convert.quality}>
+              {lossless ? (
+                <span className="text-muted text-body">{t.convert.losslessNote}</span>
+              ) : (
+                <Slider
+                  value={quality}
+                  onChange={(next) => {
+                    setTouchedQuality(true)
+                    setQuality(next)
+                  }}
+                />
+              )}
             </Field>
+          )}
 
-            {format !== 'png' && (
-              <Field label={t.convert.quality}>
-                {lossless ? (
-                  <span className="text-muted text-body">{t.convert.losslessNote}</span>
-                ) : (
-                  <Slider
-                    label={t.convert.quality}
-                    value={quality}
-                    onChange={(next) => {
-                      setTouchedQuality(true)
-                      setQuality(next)
-                    }}
-                  />
-                )}
-              </Field>
-            )}
+          {hasLosslessOption(format) && (
+            <Toggle label={t.convert.lossless} checked={lossless} onChange={setLossless} />
+          )}
 
-            {hasLosslessOption(format) && (
-              <Toggle label={t.convert.lossless} checked={lossless} onChange={setLossless} />
-            )}
+          <Field label={t.convert.resize}>
+            <TextInput
+              type="number"
+              min="1"
+              aria-label={t.convert.width}
+              placeholder={t.convert.width}
+              value={width}
+              onChange={setWidth}
+              className="w-[74px]"
+            />
+            <span className="text-muted text-caption">×</span>
+            <TextInput
+              type="number"
+              min="1"
+              aria-label={t.convert.height}
+              placeholder={t.convert.height}
+              value={height}
+              onChange={setHeight}
+              className="w-[74px]"
+            />
+          </Field>
 
-            <Field label={t.convert.resize}>
-              <TextInput
-                type="number"
-                min="1"
-                aria-label={t.convert.width}
-                placeholder={t.convert.width}
-                value={width}
-                onChange={(event) => setWidth(event.target.value)}
-                className="w-[74px]"
-              />
-              <span className="text-muted text-caption">×</span>
-              <TextInput
-                type="number"
-                min="1"
-                aria-label={t.convert.height}
-                placeholder={t.convert.height}
-                value={height}
-                onChange={(event) => setHeight(event.target.value)}
-                className="w-[74px]"
-              />
-            </Field>
-
-            <Spacer />
+          <Actions
+            batch={batch}
+            label={t.convert.run(chosen.length, format.toUpperCase())}
+            onRun={run}
+          >
             {width.trim() !== '' && height.trim() !== '' && (
               <span className="text-muted text-caption">{t.convert.fits}</span>
             )}
             {flattens && <span className="text-muted text-caption">{t.convert.flattens}</span>}
-            {batch.results.length > 0 && (
-              <Button onClick={() => void batch.download()}>
-                <DownloadIcon />
-                {t.convert.download(batch.results.length)}
-              </Button>
-            )}
-            <Button variant="primary" onClick={() => void run()} disabled={batch.busy !== null}>
-              {batch.busy ?? t.convert.run(chosen.length, format.toUpperCase())}
-            </Button>
-          </>
-        ) : undefined
+          </Actions>
+        </>
       }
     >
-      <PageGrid
-        tiles={tiles}
-        selected={selected}
-        onToggle={(id) =>
-          setSelected((previous) => {
-            const next = new Set(previous)
-            if (!next.delete(id)) next.add(id)
-            return next
-          })
-        }
-        onRemove={batch.remove}
-      />
-    </Workspace>
+      <PageGrid tiles={tiles} selection={selection} onRemove={batch.remove} />
+    </BatchWorkspace>
   )
 }

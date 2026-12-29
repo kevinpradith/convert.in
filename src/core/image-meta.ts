@@ -51,13 +51,13 @@ function big32(bytes: Uint8Array, at: number): number {
 }
 
 /** A number of so many bytes with the smallest of them first. */
-function little(bytes: Uint8Array, at: number, length: number): number {
+export function little(bytes: Uint8Array, at: number, length: number): number {
   let value = 0
   for (let next = at + length - 1; next >= at; next--) value = value * 0x100 + (bytes[next] ?? 0)
   return value
 }
 
-function ascii(bytes: Uint8Array, at: number, length: number): string {
+export function ascii(bytes: Uint8Array, at: number, length: number): string {
   return String.fromCharCode(...bytes.subarray(at, at + length))
 }
 

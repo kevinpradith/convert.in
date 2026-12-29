@@ -1,40 +1,55 @@
 import { useContext, type ReactNode } from 'react'
 import { Dropzone, FilePicker } from './Dropzone.tsx'
-import { Button, cx, MenuIcon } from './kit.tsx'
+import { Button, cx, MenuIcon, PlusIcon } from './kit.tsx'
 import { useT } from './i18n.ts'
-import { ShellContext } from './Sidebar.tsx'
+import { ShellContext, ToolIcon, type ToolId } from './Sidebar.tsx'
 
-/**
- * The frame every tool shares: drop anywhere, an empty state until something is
- * loaded, a scrolling middle, and glass bars pinned top and bottom.
- */
-export function Workspace({
-  title,
-  accept,
-  onFiles,
-  empty,
-  busy,
-  toolbar,
-  footer,
-  error,
-  children,
-}: {
-  title: string
+export interface WorkspaceProps {
+  /** Its name, its mark and what it says while it is empty all follow from this. */
+  tool: ToolId
   accept: string
   onFiles: (files: File[]) => void
-  /** Shown instead of `children` while there is nothing loaded. */
-  empty?: { icon: ReactNode; title: string; hint: string }
+  /**
+   * Whether there is something to work on. While there is not, the empty state
+   * stands in for `children`, and neither bar has any controls.
+   */
+  loaded: boolean
+  /** The button that brings more, or something else. */
+  add: string
+  /** How much is loaded, beside that button. */
+  count: string
+  /** What else a tool has at the head of the window, in front of Clear. */
+  controls?: ReactNode
+  onClear: () => void
   /**
    * What is happening before there is anything to show. Opening a large
    * document renders every page up front, and until this the empty state simply
    * sat there through it, which reads as nothing having happened at all.
    */
   busy?: string | null
-  toolbar?: ReactNode
   footer?: ReactNode
   error?: string | null
   children?: ReactNode
-}) {
+}
+
+/**
+ * The frame every tool shares: drop anywhere, an empty state until something is
+ * loaded, a scrolling middle, and glass bars pinned top and bottom.
+ */
+export function Workspace({
+  tool,
+  accept,
+  onFiles,
+  loaded,
+  add,
+  count,
+  controls,
+  onClear,
+  busy,
+  footer,
+  error,
+  children,
+}: WorkspaceProps) {
   const t = useT()
   const shell = useContext(ShellContext)
 
@@ -83,8 +98,8 @@ export function Workspace({
             <MenuIcon />
           </Button>
 
-          <h1 className="text-body font-semibold whitespace-nowrap">{title}</h1>
-          {toolbar && <span className="bg-line hidden h-4 w-px sm:block" />}
+          <h1 className="text-body font-semibold whitespace-nowrap">{t.tools[tool].label}</h1>
+          {loaded && <span className="bg-line hidden h-4 w-px sm:block" />}
         </div>
 
         {/* Its own row below the small breakpoint: at 320 the title leaves too
@@ -94,15 +109,28 @@ export function Workspace({
             still counted as a flex line and still took the row gap with it, so
             a tool with no controls carried four pixels of nothing under its
             title and sat that much too high. */}
-        {toolbar && (
+        {loaded && (
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
-            {toolbar}
+            <FilePicker accept={accept} onFiles={onFiles}>
+              <Button>
+                <PlusIcon />
+                {add}
+              </Button>
+            </FilePicker>
+            <span className="text-muted text-body hidden truncate sm:inline">{count}</span>
+            <Spacer />
+            {controls}
+            <Button variant="ghost" onClick={onClear}>
+              {t.clear}
+            </Button>
           </div>
         )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {empty && busy ? (
+        {loaded ? (
+          children
+        ) : busy ? (
           <div className="flex h-full items-center justify-center p-8 sm:p-10">
             <div className="flex flex-col items-center gap-4 text-center">
               <div
@@ -114,7 +142,7 @@ export function Workspace({
               </p>
             </div>
           </div>
-        ) : empty ? (
+        ) : (
           // 32 and 40 around a card whose own padding is 32: the space around an
           // element is never less than the space inside it, or the card stops
           // reading as one thing sitting on a surface.
@@ -161,7 +189,7 @@ export function Workspace({
                     className="bg-accent-soft absolute -inset-7 rounded-full blur-2xl"
                   />
                   <div className="glass-strong liquid ring-line text-accent shadow-tile relative grid h-16 w-16 place-items-center rounded-card ring-1">
-                    {empty.icon}
+                    <ToolIcon tool={tool} size={40} stroke={0.9} />
                   </div>
                 </div>
 
@@ -172,10 +200,10 @@ export function Workspace({
                     step further because it labels the pair, and the button
                     furthest of all because it is the one thing that acts.
                 */}
-                <h2 className="text-title mt-6 font-semibold">{empty.title}</h2>
+                <h2 className="text-title mt-6 font-semibold">{t[tool].emptyTitle}</h2>
                 {/* Measured in characters, which is what readability actually depends on. */}
                 <p className="text-muted text-body mt-3 max-w-[62ch] leading-[1.55]">
-                  {empty.hint}
+                  {t[tool].emptyHint}
                 </p>
                 <Button variant="primary" className="mt-10">
                   {t.chooseFiles}
@@ -183,12 +211,10 @@ export function Workspace({
               </div>
             </FilePicker>
           </div>
-        ) : (
-          children
         )}
       </div>
 
-      {(footer || error) && (
+      {((loaded && footer) || error) && (
         // The foot of the window, and the same reason as the bar at its head:
         // it carries its own radius rather than trusting the panel's clip to
         // round a backdrop-filtered child.
@@ -211,7 +237,7 @@ export function Workspace({
               it wraps, and then the primary action is suddenly bottom-left with
               a gap after it.
           */}
-          {footer && (
+          {loaded && footer && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-3 [&>:last-child]:ml-auto">
               {footer}
             </div>

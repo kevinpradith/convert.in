@@ -10,6 +10,7 @@ export interface Page {
   /** 1-based, matching what the page is called everywhere a person sees it. */
   number: number
   url: string
+  caption: string
 }
 
 /**
@@ -27,11 +28,11 @@ export function usePages(
 ): { pages: Page[]; busy: string | null } {
   const t = useT()
   const { busy, start, stop } = useJob(fail)
-  const [pages, setPages] = useState<Page[]>([])
+  const [pages, setPages] = useState<Omit<Page, 'caption'>[]>([])
 
   useLayoutEffect(() => {
     if (!item) return
-    let drawn: Page[] = []
+    let drawn: typeof pages = []
     void start(t.reading, async ({ signal, say }) => {
       const urls = await drawPages(item.bytes, {
         maxPx,
@@ -48,5 +49,5 @@ export function usePages(
     }
   }, [item?.id])
 
-  return { pages, busy }
+  return { pages: pages.map((page) => ({ ...page, caption: t.page(page.number) })), busy }
 }

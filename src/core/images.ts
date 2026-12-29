@@ -11,8 +11,9 @@
  * They are loaded on demand. The AVIF encoder alone is 3.5 MB, and nobody
  * should pay for it to convert a PNG to a JPEG.
  */
+import { MAX_AREA } from './canvas.ts'
 import { toSrgb } from './colour.ts'
-import { firstFrame, readProfile, type Frame } from './image-meta.ts'
+import { ascii, firstFrame, little, readProfile, type Frame } from './image-meta.ts'
 import { part, PartMissing } from './parts.ts'
 
 /**
@@ -30,9 +31,8 @@ export type ImageFormat = (typeof IMAGE_FORMATS)[number]
 
 /** Formats that can be read but not written: nothing here encodes them. */
 export const READ_ONLY_FORMATS = ['gif', 'bmp', 'tiff', 'ico', 'heic', 'svg'] as const
-export type ReadOnlyFormat = (typeof READ_ONLY_FORMATS)[number]
 
-export type SourceFormat = ImageFormat | ReadOnlyFormat
+export type SourceFormat = ImageFormat | (typeof READ_ONLY_FORMATS)[number]
 
 /** Safari has decoders for these two. No other browser does, and neither does this project. */
 const SAFARI_ONLY: readonly SourceFormat[] = ['tiff', 'heic']
@@ -356,24 +356,15 @@ function placed(frame: Pixels, { x, y, width, height }: Frame): Pixels {
 }
 
 /** A decoder that answers null has been handed something it could not parse. */
-export function decoded(pixels: Pixels | null): Pixels {
+function decoded(pixels: Pixels | null): Pixels {
   if (pixels === null) {
     throw new Error('this image could not be read: the file is damaged or cut short')
   }
   return pixels
 }
 
-function ascii(bytes: Uint8Array, at: number, length: number): string {
-  return String.fromCharCode(...bytes.subarray(at, at + length))
-}
-
 function starts(bytes: Uint8Array, ...signature: number[]): boolean {
   return signature.every((byte, index) => bytes[index] === byte)
-}
-
-function littleEndian32(bytes: Uint8Array, at: number): number {
-  if (at + 4 > bytes.length) return 0
-  return bytes[at]! | (bytes[at + 1]! << 8) | (bytes[at + 2]! << 16) | (bytes[at + 3]! << 24)
 }
 
 /**
@@ -399,7 +390,9 @@ export function sniff(bytes: Uint8Array): SourceFormat | null {
   // "BM" alone is two bytes of anything. The DIB header that follows names its
   // own length, and the handful of lengths ever written are what tells a bitmap
   // apart from a text file that happens to start with those letters.
-  if (ascii(bytes, 0, 2) === 'BM' && DIB_HEADER_SIZES.has(littleEndian32(bytes, 14))) return 'bmp'
+  if (ascii(bytes, 0, 2) === 'BM' && bytes.length >= 18) {
+    if (DIB_HEADER_SIZES.has(little(bytes, 14, 4))) return 'bmp'
+  }
   if (starts(bytes, 0x49, 0x49, 0x2a, 0x00) || starts(bytes, 0x4d, 0x4d, 0x00, 0x2a)) return 'tiff'
   if (starts(bytes, 0x00, 0x00, 0x01, 0x00)) return 'ico'
   // Both a bare JPEG XL codestream and the ISO container it can be wrapped in.
@@ -526,7 +519,7 @@ export interface ResizeOptions {
  * the tightest of the three engines and already the point past which the
  * browser could not hold the answer anyway.
  */
-const MAX_PIXELS = 268_435_456
+const MAX_PIXELS = MAX_AREA
 
 /** What the requested caps work out to for this particular image. */
 export function resizedTo(
@@ -663,7 +656,7 @@ export function resize(pixels: Pixels, options: ResizeOptions): Pixels {
   return { data: out, width, height }
 }
 
-function clampQuality(quality: number): number {
+export function clampQuality(quality: number): number {
   if (!Number.isFinite(quality) || quality < 1 || quality > 100) {
     throw new Error('quality must be a number from 1 to 100')
   }
