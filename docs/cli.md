@@ -56,6 +56,10 @@ beside it. With several inputs the name comes from what they share, so
 `shot1.png … shot12.png` becomes `shot.pdf`. Nothing is overwritten without
 `--force`.
 
+A file that cannot be read costs only itself: the others are written, the ones
+that failed are named at the end, and the exit code is 1. `images` and `merge`
+write every file into one document or none of them.
+
 Page order is the order the files arrive in, which is however your shell
 expanded the glob. Most shells put `shot10.png` before `shot2.png`; this zsh has
 `numeric_glob_sort` on, so it does not. `--sort natural` counts the way you do,

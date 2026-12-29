@@ -541,6 +541,41 @@ def run():
 
         came = all_saved(twice, 2, settle=3000)
         check(len(came) == 2, f'two files were saved, not four ({len(came)}: {came})')
+
+        print('== a picture taken out of the pile ==')
+        # The button went on counting a tile that was picked and then removed,
+        # and with nothing else picked it did nothing at all when pressed.
+        # Another format first, so nothing is left over from the last run.
+        current.get_by_role('combobox', name='To').select_option('webp')
+        one = current.get_by_role('button', name='Download', exact=True)
+        tile.click()
+        run.click()
+        page.wait_for_timeout(1500)
+        check(one.count() == 1, 'only the picked one of the two is converted')
+        current.get_by_role('button', name=re.compile('^Remove grey')).click()
+        check(one.count() == 0 and current.get_by_role('checkbox', name=re.compile('pale')).count() == 1,
+              'taking it out leaves the other, and nothing to download')
+        run.click()
+        page.wait_for_timeout(1500)
+        check(one.count() == 1, 'and the one that is left still converts')
+
+        print('== one picture that will not open ==')
+        # It used to take the finished ones with it: nothing to download, and a
+        # sentence that did not say which file it was about.
+        (FIXTURES / 'broken.png').write_bytes(b'this is not a picture at all\n')
+        (FIXTURES / 'cut.png').write_bytes(source[:60])
+        current.get_by_role('button', name='Clear', exact=True).click()
+        current.locator('input[type=file]').set_input_files(
+            [str(FIXTURES / name) for name in ('grey.png', 'broken.png', 'cut.png', 'pale.png')])
+        current.locator('img').first.wait_for(timeout=30000)
+        run.click()
+        told = current.get_by_role('alert')
+        told.wait_for(timeout=120000)
+        lines = told.inner_text().splitlines()
+        check([line.split(':')[0] for line in lines] == ['broken.png', 'cut.png'],
+              f'every picture that failed is named, a line for each reason ({lines})')
+        check(current.get_by_role('button', name='Download 2').count() == 1,
+              'and the pictures before and after it are there to download')
         # Left loaded on purpose: the compress check clears this tool itself,
         # and its Clear button only exists while something is in it.
 
@@ -570,6 +605,18 @@ def run():
         current.locator('img').first.wait_for(timeout=30000)
         reader = saved(lambda: current.get_by_role('button', name='Save PDF').click())
         check(len(reader.pages) == 1, 'a WebP goes into a PDF as well')
+
+        # All of them or none: a page missing from the middle of an album is not
+        # something anybody would notice.
+        current.get_by_role('button', name='Clear', exact=True).click()
+        current.locator('input[type=file]').set_input_files(
+            [str(FIXTURES / name) for name in ('grey.png', 'broken.png')])
+        current.locator('img').first.wait_for(timeout=30000)
+        current.get_by_role('button', name='Save PDF').click()
+        told = current.get_by_role('alert')
+        told.wait_for(timeout=30000)
+        check(told.inner_text().startswith('broken.png: '),
+              f'a picture that cannot become a page is named ({told.inner_text()[:70]!r})')
 
         print('== compressing a PDF ==')
         # A PDF built here from a photographic JPEG, which is the shape a scan has.
@@ -736,6 +783,17 @@ def run():
         check(current.locator('img').count() == 3,
               f'three pages shown ({current.locator("img").count()})')
 
+        # One document that will not open used to keep out the ones behind it.
+        current.locator('input[type=file]').set_input_files(
+            [str(FIXTURES / 'open-only.pdf'), str(FIXTURES / 'plain.pdf')])
+        told = current.get_by_role('alert')
+        told.wait_for(timeout=30000)
+        check(told.inner_text().startswith('open-only.pdf: this PDF is password protected'),
+              f'a locked document is named ({told.inner_text()[:70]!r})')
+        check(current.locator('img').count() == 6,
+              f'and the one after it is there ({current.locator("img").count()} pages)')
+        current.get_by_role('button', name='Clear', exact=True).click()
+
         print('== stamp ==')
         current = tool('Stamp PDF')
         current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
@@ -837,6 +895,8 @@ def run():
         said = told.inner_text()
         check('not-really.pdf' in said, f'the failure names the file ({said[:70]!r})')
         check('not a PDF' in said or 'damaged' in said, 'and still says what was wrong')
+        check(current.get_by_role('button', name=re.compile('^Download')).count() == 1,
+              'and the scan behind it was compressed all the same')
         current.get_by_role('button', name='Clear', exact=True).click()
 
         print('== dropping something a tool cannot use ==')

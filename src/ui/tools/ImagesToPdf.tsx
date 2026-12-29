@@ -89,6 +89,7 @@ export function ImagesToPdf() {
           marginPt: Number(margin) || 0,
           ...(Number(dpi) > 0 ? { dpi: Number(dpi) } : {}),
           decode: decodeImage,
+          names: items.map((item) => item.file.name),
         })
         save(toBlob(pdf, 'application/pdf'), `${stem(items[0]!.file.name)}.pdf`)
       } catch (failure) {
