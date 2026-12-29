@@ -24,9 +24,10 @@
  * ./pdf-to-images.ts for why the page-level tools next door stay portable.
  */
 import { Util, type PDFDocumentProxy } from 'pdfjs-dist'
+import { canvasToBlob } from './canvas.ts'
 import { imagesToPdf } from './images-to-pdf.ts'
 import { stripMetadata } from './pdf-metadata.ts'
-import { canvasToBlob, closeDoc, loadDoc, renderPage } from './pdf-to-images.ts'
+import { closeDoc, loadDoc, renderPage } from './pdf-to-images.ts'
 
 /**
  * A rectangle to black out, given in fractions of the page as it is displayed:

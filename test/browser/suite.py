@@ -77,6 +77,25 @@ def serve(directory, headers):
 # fixtures the browser needs and the Node suite does not
 
 
+def png_file(width, height, kind, raw, more=b''):
+    """The chunks of a PNG around rows that already carry their filter byte."""
+    def chunk(name, body):
+        return (
+            struct.pack('>I', len(body))
+            + name
+            + body
+            + struct.pack('>I', zlib.crc32(name + body))
+        )
+
+    return (
+        b'\x89PNG\r\n\x1a\n'
+        + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, kind, 0, 0, 0))
+        + (chunk(b'gAMA', more) if more else b'')
+        + chunk(b'IDAT', zlib.compress(raw))
+        + chunk(b'IEND', b'')
+    )
+
+
 def png(width, height, grey, alpha=None, noisy=False):
     """A real PNG, built here so the suite needs no image library.
 
@@ -105,20 +124,41 @@ def png(width, height, grey, alpha=None, noisy=False):
         )
         raw = b''.join(b'\x00' + row for _ in range(height))
 
-    def chunk(kind, body):
-        return (
-            struct.pack('>I', len(body))
-            + kind
-            + body
-            + struct.pack('>I', zlib.crc32(kind + body))
-        )
+    return png_file(width, height, 6 if alpha else 2, raw)
 
-    return (
-        b'\x89PNG\r\n\x1a\n'
-        + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6 if alpha else 2, 0, 0, 0))
-        + chunk(b'IDAT', zlib.compress(raw))
-        + chunk(b'IEND', b'')
-    )
+
+# Every degree of transparency there is, sixteen colours of each.
+VEILED = bytes(value for at in range(64 * 64)
+               for value in (at * 37 % 256, at * 101 % 251, at * 199 % 241, at % 256))
+
+
+def veiled_png(gamma=None):
+    rows = b''.join(b'\x00' + VEILED[at:at + 256] for at in range(0, len(VEILED), 256))
+    return png_file(64, 64, 6, rows, struct.pack('>I', gamma) if gamma else b'')
+
+
+def pixels(data):
+    """What is in a PNG with eight bits a channel, with alpha or without, read
+    here rather than by the browser: a canvas is what is being checked."""
+    step = {b'\x08\x02': 3, b'\x08\x06': 4}.get(data[24:26])
+    if step is None:
+        return b''
+    row = int.from_bytes(data[16:20]) * step
+    at, packed = 8, b''
+    while at < len(data):
+        size, name = struct.unpack('>I4s', data[at:at + 8])
+        packed += data[at + 8:at + 8 + size] if name == b'IDAT' else b''
+        at += size + 12
+    raw, rows, above = zlib.decompress(packed), b'', bytes(row)
+    for start in range(0, len(raw), row + 1):
+        line = bytearray(raw[start + 1:start + 1 + row])
+        for x, up in enumerate(above):
+            left, corner = (line[x - step], above[x - step]) if x >= step else (0, 0)
+            nearest = min((left, up, corner), key=lambda one: abs(left + up - corner - one))
+            line[x] = (line[x] + (0, left, up, (left + up) // 2, nearest)[raw[start]]) % 256
+        above = bytes(line)
+        rows += above
+    return rows
 
 
 def sideways(jpeg):
@@ -266,6 +306,9 @@ def main():
     (FIXTURES / 'grey.png').write_bytes(png(240, 180, 40))
     (FIXTURES / 'pale.png').write_bytes(png(180, 240, 200))
     (FIXTURES / 'half-clear.png').write_bytes(png(120, 80, 30, alpha=True))
+    (FIXTURES / 'solid.png').write_bytes(png(64, 64, 0, noisy=True))
+    (FIXTURES / 'veiled.png').write_bytes(veiled_png())
+    (FIXTURES / 'veiled-linear.png').write_bytes(veiled_png(gamma=100_000))
     (FIXTURES / 'tiny.gif').write_bytes(TINY_GIF)
     (FIXTURES / 'hostile.svg').write_bytes(HOSTILE_SVG)
     # Big enough that the PDF built from it lands over the smallest size limit
@@ -292,27 +335,153 @@ def main():
     sys.exit(1 if bad else 0)
 
 
+def opened(browser, tool, script=''):
+    """A page of its own, where nothing has been fetched yet, on one tool."""
+    page = browser.new_page()
+    page.add_init_script(script)
+    page.goto(BASE, wait_until='networkidle')
+    page.get_by_role('button', name=tool).click()
+    return page, page.locator('main > div:not(.hidden)')
+
+
+def said(place):
+    try:
+        place.wait_for(timeout=20000)
+    except TimeoutError:
+        return ''
+    return place.inner_text()
+
+
+def draw(page, pad):
+    """A stroke the way a person would make it, which is the only way the canvas
+    ever gets any ink: there is no programmatic path into it."""
+    pad.wait_for(timeout=30000)
+    box = pad.bounding_box()
+    page.mouse.move(box['x'] + 40, box['y'] + box['height'] / 2)
+    page.mouse.down()
+    for step in range(1, 12):
+        page.mouse.move(box['x'] + 40 + step * (box['width'] - 80) / 11,
+                        box['y'] + box['height'] / 2 + (20 if step % 2 else -20))
+    page.mouse.up()
+
+
+# What a browser that guards against tracking makes of a value on its way back
+# from a canvas, as Firefox, Brave and WebKit have it in their sources.
+NOISE = 'value ^ (at * 7919 & 255)'  # Firefox with privacy.resistFingerprinting
+A_BIT = 'at % 4 < 3 ? value ^ 1 : value'  # Brave, and Firefox otherwise: no alpha
+A_LITTLE = 'value && value + 3'  # Safari at most, alpha as well
+
+GUARD = """
+  window.__guard = (value, at) => %s
+  const read = CanvasRenderingContext2D.prototype.getImageData
+  CanvasRenderingContext2D.prototype.getImageData = function (...box) {
+    const got = read.apply(this, box)
+    const dots = new Uint32Array(got.data.buffer)
+    // Firefox does nothing to a canvas of a single colour.
+    if (dots.some((dot) => dot !== dots[0]))
+      got.data.forEach((value, at) => { got.data[at] = window.__guard(value, at) })
+    return got
+  }
+  const save = HTMLCanvasElement.prototype.toBlob
+  HTMLCanvasElement.prototype.toBlob = function (...how) {
+    const context = this.getContext('2d')
+    context.putImageData(context.getImageData(0, 0, this.width, this.height), 0, 0)
+    return save.apply(this, how)
+  }
+"""
+
+
+def by_way_of_a_canvas(browser):
+    """A canvas is how a browser hands over the pixels of a picture, and it does
+    not always hand over what was on it."""
+    def to_png(page, current, file):
+        """The file that comes down for this picture, or what is said instead."""
+        clear = current.get_by_role('button', name='Clear', exact=True)
+        if clear.count():
+            clear.click()
+        current.locator('input[type=file]').set_input_files(str(FIXTURES / file))
+        current.get_by_role('combobox', name='To').select_option('png')
+        current.get_by_role('button', name=re.compile(r'^Convert \d')).click()
+        download = current.get_by_role('button', name=re.compile('^Download'))
+        alert = current.get_by_role('alert')
+        download.or_(alert).first.wait_for(timeout=20000)
+        if alert.count():
+            return b'', alert.inner_text()
+        with page.expect_download(timeout=20000) as caught:
+            download.click()
+        return pathlib.Path(caught.value.path()).read_bytes(), ''
+
+    page, current = opened(browser, 'Convert images')
+    saved, told = to_png(page, current, 'veiled.png')
+    check(pixels(saved) == VEILED,
+          f'every colour under every degree of transparency survives ({told!r:.60})')
+    # This one says that its numbers are amounts of light, which the browser
+    # follows and no codec here does.
+    saved, told = to_png(page, current, 'veiled-linear.png')
+    lifted = max((new - old for at, (new, old) in enumerate(zip(pixels(saved), VEILED))
+                  if VEILED[at | 3] == 255), default=0)
+    check(lifted > 40, f'and the browser is believed about what they mean ({lifted} levels)')
+    page.close()
+
+    hidden = 'this browser hides what a page draws'
+    page, current = opened(browser, 'Convert images', GUARD % NOISE)
+    saved, told = to_png(page, current, 'veiled.png')
+    check(pixels(saved) == VEILED,
+          f'where a canvas gives out noise, a PNG goes past it ({told!r:.60})')
+    saved, told = to_png(page, current, 'tiny.gif')
+    check(hidden in told and not saved, f'a GIF cannot, and that is said ({told!r:.60})')
+
+    page.get_by_role('button', name='Sign PDF').click()
+    current.locator('input[type=file]').first.set_input_files(str(FIXTURES / 'plain.pdf'))
+    draw(page, current.get_by_label('Sign here'))
+    current.get_by_role('button', name='Sign PDF', exact=True).click()
+    told = said(current.get_by_role('alert'))
+    check(hidden in told, f'a signature drawn here is not stamped as noise ({told[:50]!r})')
+
+    for name in ('PDF to images', 'Redact PDF'):
+        page.get_by_role('button', name=name).click()
+        current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+        told = said(current.get_by_role('alert'))
+        check(hidden in told and current.locator('img').count() == 0,
+              f'nor does {name} make noise out of pages ({told[:50]!r})')
+
+    # Sorting pages needs no pictures of them.
+    page.get_by_role('button', name='Organize PDF').click()
+    current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+    told = said(current.get_by_role('alert'))
+    check(hidden in told and current.locator('img').count() == 0,
+          f'pages without a preview say why ({told[:50]!r})')
+    current.get_by_role('checkbox', name='plain · 2').click()
+    current.get_by_role('button', name='Delete selected').click()
+    with page.expect_download(timeout=20000) as caught:
+        current.get_by_role('button', name='Save PDF', exact=True).click()
+    kept = PdfReader(caught.value.path()).pages
+    check([one.extract_text().strip() for one in kept] == ['page 1', 'page 3'],
+          f'and can be sorted by their numbers ({len(kept)} pages)')
+
+    page.evaluate('window.__guard = (value) => value')
+    page.get_by_role('button', name='Convert images').click()
+    saved, told = to_png(page, current, 'tiny.gif')
+    check(len(saved) > 0, f'once the site is allowed to look, the GIF converts ({told!r:.60})')
+    page.close()
+
+    for changed, how in (('by a bit', A_BIT), ('by a little', A_LITTLE)):
+        page, current = opened(browser, 'Convert images', GUARD % how)
+        for file in ('solid.png', 'veiled.png'):
+            saved, told = to_png(page, current, file)
+            check(pixels(saved) == pixels((FIXTURES / file).read_bytes()),
+                  f'where a canvas is off {changed}, {file} is not ({told!r:.60})')
+        saved, told = to_png(page, current, 'tiny.gif')
+        check(len(saved) > 0, f'and a GIF is not turned away for it ({told!r:.60})')
+        page.close()
+
+
 def lost_parts(browser):
     """Everything behind the first screen is fetched when it is first needed, so
     a connection that drops meets somebody with a file in hand. The file is not
     to blame then, nothing may wait for ever or come out blank, and once the
     connection is back, trying again has to be enough.
-
-    Each part gets a page of its own, where nothing has been fetched yet.
     """
-    def opened(tool):
-        page = browser.new_page()
-        page.goto(BASE, wait_until='networkidle')
-        page.get_by_role('button', name=tool).click()
-        return page, page.locator('main > div:not(.hidden)')
-
-    def said(place):
-        try:
-            place.wait_for(timeout=20000)
-        except TimeoutError:
-            return ''
-        return place.inner_text()
-
     # The HTML standard has a browser ask again for a script that did not
     # arrive. Chrome 158 does; Chrome 154 remembered the failure until the page
     # was reloaded, which is why the message names both ways out.
@@ -334,6 +503,8 @@ def lost_parts(browser):
         ('Convert images', 'grey.png', 'assets/*.wasm', 'jpeg'),
         # The PNG one says it, and never starts again.
         ('Convert images', 'grey.png', 'assets/*.wasm', 'png'),
+        # What a canvas would spoil needs its decoder, whatever it is to become.
+        ('Convert images', 'veiled.png', 'assets/squoosh_png*.wasm', 'webp'),
         # These two wait for their threads, however long that takes.
         ('Convert images', 'grey.png', 'assets/*.worker-*', 'avif'),
         ('Convert images', 'grey.png', 'assets/*.worker-*', 'jxl'),
@@ -345,7 +516,7 @@ def lost_parts(browser):
         ('PDF to images', 'plain.pdf', 'pdfjs/wasm/*', None),
         ('PDF to images', 'cjk.pdf', 'pdfjs/cmaps/*', None),
     ):
-        page, current = opened(name)
+        page, current = opened(browser, name)
         files = current.locator('input[type=file]')
         files.wait_for(state='attached')
         alert = current.get_by_role('alert').first
@@ -843,17 +1014,7 @@ def run():
         print('== signing a PDF ==')
         current = tool('Sign PDF')
         current.locator('input[type=file]').first.set_input_files(str(FIXTURES / 'plain.pdf'))
-        pad = current.get_by_label('Sign here')
-        pad.wait_for(timeout=30000)
-        # Draw a stroke the way a person would, which is the only way the canvas
-        # ever gets any ink: there is no programmatic path into it.
-        box = pad.bounding_box()
-        page.mouse.move(box['x'] + 40, box['y'] + box['height'] / 2)
-        page.mouse.down()
-        for step in range(1, 12):
-            page.mouse.move(box['x'] + 40 + step * (box['width'] - 80) / 11,
-                            box['y'] + box['height'] / 2 + (20 if step % 2 else -20))
-        page.mouse.up()
+        draw(page, current.get_by_label('Sign here'))
         signed = produced(current, 'Sign PDF')
         check(len(signed.pages) == 3, f'the signed file still has three pages ({len(signed.pages)})')
         # Every page of this fixture already carries an empty /XObject dict, so
@@ -1218,6 +1379,9 @@ def run():
         check(len(reader.pages) == 3, f'the pages survived ({len(reader.pages)})')
         blank = PdfReader(io.BytesIO((FIXTURES / 'plain.pdf').read_bytes()))
         check(not blank.is_encrypted, 'the source on disk was not touched')
+
+        print('== a picture that goes over a canvas ==')
+        by_way_of_a_canvas(browser)
 
         print('== a part of the page that does not arrive ==')
         lost_parts(browser)
