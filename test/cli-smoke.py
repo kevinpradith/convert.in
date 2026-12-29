@@ -15,12 +15,16 @@ Usage:
 import io
 import os
 import pathlib
+import re
+import shlex
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import zlib
+from concurrent.futures import ThreadPoolExecutor
+from fnmatch import fnmatch
 
 from pypdf import PdfReader, PdfWriter
 
@@ -154,6 +158,78 @@ def bookmarks_of(path):
     return found
 
 
+def documented():
+    """Every command that a guide, the README or docs/cli.md tells people to type."""
+    texts = [run('help', lang)[1] for lang in ('en', 'id')]
+    for document in ('README.md', 'docs/cli.md'):
+        source = (ROOT / document).read_text(encoding='utf-8')
+        texts += re.findall(r'^```sh\n(.*?)^```', source, re.DOTALL | re.MULTILINE)
+    # Without the remark behind it: "# ..." in a document, three spaces in a guide.
+    lines = re.findall(r'^ *(convert\.in [^ <][^<\n]*?)(?: +#| {3}|$)', '\n'.join(texts), re.MULTILINE)
+    return sorted(set(lines))
+
+
+def examples(work):
+    """Type each of them into a shell, in a folder with the files it names.
+
+    Returns how many there are, and what went wrong with the ones that failed.
+    """
+    files = work / 'files'
+    files.mkdir()
+    for name in ('photo', 'foto', 'logo', 'shot', 'shot-1', 'shot-2'):
+        (files / f'{name}.png').write_bytes(png(300, 200))
+    # One picture for *.avif, on purpose: a glob does not say how many it finds.
+    run('convert', files / 'photo.png', '--to', 'avif')
+    run('convert', files / 'photo.png', '--to', 'jpeg', '-o', files / 'scan-1.jpg')
+    run('images', *[files / 'shot.png'] * 12, '-o', files / 'scan.pdf')
+    run('protect', files / 'scan.pdf', '--open-password', 'hunter2', '-o', files / 'locked.pdf')
+    for source, copies in {
+        'scan-1.jpg': ['scan-2.jpg'],
+        'locked.pdf': ['terkunci.pdf'],
+        'scan.pdf': [f'{name}.pdf' for name in (
+            'part-1', 'part-2', 'book', 'report', 'offer', 'passport',
+            'bagian-1', 'bagian-2', 'buku', 'laporan', 'penawaran', 'paspor')],
+    }.items():
+        for name in copies:
+            shutil.copy(files / source, files / name)
+
+    # The way docs/cli.md puts the command on somebody's PATH. A link to a file
+    # that may not be run is passed over, and a convert.in installed elsewhere
+    # would answer for it.
+    link = work / 'bin' / 'convert.in'
+    link.parent.mkdir()
+    link.symlink_to(CLI[1])
+    environment = {**os.environ, 'PATH': f'{link.parent}{os.pathsep}{os.environ["PATH"]}'}
+    if shutil.which('convert.in', path=environment['PATH']) != str(link):
+        return 0, ['a link to bin/convert.in.mjs cannot be run']
+
+    def attempt(numbered):
+        number, command = numbered
+        words = shlex.split(command)
+        folder = work / f'example-{number}'
+        folder.mkdir()
+        for before, word in zip(words, words[1:]):
+            inside, _, wanted = word.rpartition('/')
+            for file in files.iterdir():
+                # A locked file only where the example is about one.
+                locked = file.name in ('locked.pdf', 'terkunci.pdf') and '*' in wanted
+                if before != '-o' and fnmatch(file.name, wanted) and not locked:
+                    (folder / inside).mkdir(exist_ok=True)
+                    shutil.copy(file, folder / inside)
+        found = set(folder.rglob('*'))
+        done = subprocess.run(['sh', '-c', command], cwd=folder, env=environment,
+                              input='hunter2\n', capture_output=True, text=True)
+        if done.returncode != 0:
+            return f'{command}: {(done.stdout + done.stderr).strip()[-200:]}'
+        if words[1] not in ('--help', 'help', 'info') and set(folder.rglob('*')) == found:
+            return f'{command}: wrote nothing'
+        return None
+
+    commands = documented()
+    with ThreadPoolExecutor(4) as several:
+        return len(commands), [said for said in several.map(attempt, enumerate(commands)) if said]
+
+
 def main():
     work = pathlib.Path(tempfile.mkdtemp(prefix='convert-in-smoke-'))
     try:
@@ -178,6 +254,15 @@ def smoke(work):
     check(code == 1 and 'protect' in said, 'a misspelt command suggests the real one')
     code, said = run('convert', expect=1)
     check(code == 1 and 'no images given' in said, 'a command with no input says so')
+
+    if sys.platform != 'win32':
+        shell = work / 'shell'
+        shell.mkdir()
+        count, failed = examples(shell)
+        check(count > 30 and failed == [],
+              f'every command that the guides and the documents show works ({count})')
+        for said in failed:
+            print('  ---- ' + said)
 
     print()
     print('== images in, PDF out ==')
@@ -264,6 +349,8 @@ def smoke(work):
     sizes = [f'{round(float(p.mediabox.width))}x{round(float(p.mediabox.height))}'
              for p in PdfReader(str(work / 'lt.pdf')).pages]
     check(code == 0 and sizes == ['612x792'] * 3, f'and the sheet can be forced ({sizes})')
+    code, _ = run('resize', work / 'album.pdf')
+    check(code == 0 and (work / 'album-a4.pdf').exists(), 'without a size it is A4')
     code, said = run('resize', work / 'album.pdf', '--size', 'a9', '-o', work / 'no.pdf', expect=1)
     check(code == 1 and 'a4' in said, 'a paper size nobody has is refused by name')
 
@@ -366,6 +453,25 @@ def smoke(work):
     code, said = run('convert', work / 'a.png', nested / 'a.png', '--to', 'webp',
                      '-o', work / 'out', expect=1)
     check(code == 1 and 'twice' in said, 'two inputs that would collide stop before writing')
+
+    print()
+    print('== a folder for one file ==')
+    # "-o out/" was a file with an odd name when a glob matched one picture, and
+    # opening it failed with "illegal operation on a directory".
+    code, _ = run('convert', work / 'a.png', '--to', 'webp', '-o', f"{work / 'one'}/")
+    check(code == 0 and (work / 'one' / 'a.webp').exists(), 'a slash at the end makes it a folder')
+    code, said = run('convert', work / 'a.png', '--to', 'webp', '-o', work / 'one', expect=1)
+    check(code == 1 and f"{work / 'one' / 'a.webp'} already exists" in said,
+          'a folder that is there needs no slash, and what is in it is safe')
+    code, _ = run('images', work / 'a.png', work / 'shot1.png', '-o', work / 'one')
+    check(code == 0 and pages_of(work / 'one' / 'a.pdf') == 2, 'images puts its document in one too')
+    code, said = run('info', work / 'album.pdf', work / 'gone.pdf', expect=1)
+    check(code == 1 and said.strip() == f"convert.in: {work / 'gone.pdf'} does not exist.",
+          'a file that is not there stops a pile before it starts')
+    for command, missing in [('images', 'gone.png'), ('merge', 'gone.pdf')]:
+        code, said = run(command, work / missing, '-o', f"{work / 'none'}/", expect=1)
+        check(code == 1 and f'{missing} does not exist.' in said and not (work / 'none').exists(),
+              f'{command} names a file that is not there, and makes no folder for it')
 
     print()
     print('== one bad file in a pile ==')

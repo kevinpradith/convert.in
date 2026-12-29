@@ -30,6 +30,13 @@ export type ReadOnlyFormat = (typeof READ_ONLY_FORMATS)[number]
 
 export type SourceFormat = ImageFormat | ReadOnlyFormat
 
+/** Safari has decoders for these two. No other browser does, and neither does this project. */
+const SAFARI_ONLY: readonly SourceFormat[] = ['tiff', 'heic']
+
+export function needsSafari(format: SourceFormat): boolean {
+  return SAFARI_ONLY.includes(format)
+}
+
 export interface EncodeImageOptions {
   format: ImageFormat
   /**
