@@ -30,10 +30,15 @@ const en = {
   /** Shown while a long render works through a document, so a ten-second wait
    *  on a five-hundred-page file reads as progress rather than a hang. */
   progress: (done: number, total: number) => `${done} of ${total}…`,
-  brokeTitle: 'This tool stopped working',
-  brokeHint:
-    'Something went wrong while drawing this tool. Your other tools still hold their files. Try again, and if it keeps happening the file is probably one this cannot read.',
-  brokeRetry: 'Try again',
+  broke: {
+    title: 'This tool stopped working',
+    hint: 'Something went wrong while drawing this tool. Your other tools still hold their files. Try again, and if it keeps happening the file is probably one this cannot read.',
+  },
+  lost: {
+    title: 'This tool could not be loaded',
+    hint: 'A part of the page did not arrive. Check the connection and try again. If that does not help, reload the page. That lets go of the files you have open.',
+  },
+  tryAgain: 'Try again',
   licences: 'Licences',
   language: 'Language',
   chooseFiles: 'Choose files',
@@ -309,10 +314,15 @@ const id: Strings = {
     tools: 'Alat',
   },
   progress: (done: number, total: number) => `${done} dari ${total}…`,
-  brokeTitle: 'Alat ini berhenti bekerja',
-  brokeHint:
-    'Ada yang salah saat menggambar alat ini. Alat lain masih memegang berkasnya masing-masing. Coba lagi, dan jika terus berulang kemungkinan berkasnya memang tidak terbaca di sini.',
-  brokeRetry: 'Coba lagi',
+  broke: {
+    title: 'Alat ini berhenti bekerja',
+    hint: 'Ada yang salah saat menggambar alat ini. Alat lain masih memegang berkasnya masing-masing. Coba lagi, dan jika terus berulang kemungkinan berkasnya memang tidak terbaca di sini.',
+  },
+  lost: {
+    title: 'Alat ini tidak bisa dimuat',
+    hint: 'Ada bagian halaman yang tidak sampai. Periksa koneksi, lalu coba lagi. Kalau tetap gagal, muat ulang halamannya. Berkas yang sedang terbuka akan dilepas.',
+  },
+  tryAgain: 'Coba lagi',
   licences: 'Lisensi',
   language: 'Bahasa',
   chooseFiles: 'Pilih berkas',

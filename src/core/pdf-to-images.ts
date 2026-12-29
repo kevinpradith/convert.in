@@ -1,6 +1,12 @@
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist'
+import {
+  getDocument,
+  GlobalWorkerOptions,
+  type PDFDocumentProxy,
+  type PDFPageProxy,
+} from 'pdfjs-dist'
 import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { checkSize } from './images-browser.ts'
+import { fetchPart, PartMissing } from './parts.ts'
 
 /*
   Configured here rather than at start-up. pdf.js is the largest thing this app
@@ -40,10 +46,20 @@ export interface RenderOptions {
 const asset = (name: string): string => new URL(`pdfjs/${name}/`, document.baseURI).href
 
 /**
+ * What has to be there before a document is opened. After failing to load its
+ * worker once, pdf.js never tries again, and a page whose decoder is missing
+ * comes out blank with nothing said. The two decoders are a quarter of the
+ * worker's size, so they come along with it rather than being looked for in
+ * every document.
+ */
+const NEEDED = [workerSrc, `${asset('wasm')}jbig2.wasm`, `${asset('wasm')}openjpeg.wasm`]
+
+/**
  * pdf.js takes ownership of the buffer it is handed and detaches it, which
  * silently empties the caller's Uint8Array. Hand it a copy instead.
  */
-export function loadDoc(file: Uint8Array): Promise<PDFDocumentProxy> {
+export async function loadDoc(file: Uint8Array): Promise<PDFDocumentProxy> {
+  await Promise.all(NEEDED.map(fetchPart))
   return getDocument({
     data: file.slice(),
     // JBIG2 and JPEG 2000, the two encodings a scanner reaches for.
@@ -65,6 +81,21 @@ export function closeDoc(doc: PDFDocumentProxy): Promise<void> {
   return doc.loadingTask.destroy()
 }
 
+/**
+ * pdf.js draws what it can. Where a font's character map did not arrive it puts
+ * the reason in the font's place, leaves out all the text set in it and goes
+ * on, so the page has to be asked. The words are Chrome's, Firefox's and
+ * Safari's for a fetch that failed, and Chrome's are also what pdf.js says when
+ * the server answers without the file.
+ */
+const NOT_FETCHED = /failed to fetch|networkerror|load failed/i
+
+function checkFonts(page: PDFPageProxy): void {
+  for (const [, font] of page.commonObjs) {
+    if (typeof font === 'string' && NOT_FETCHED.test(font)) throw new PartMissing(font)
+  }
+}
+
 export async function renderPage(
   doc: PDFDocumentProxy,
   pageNumber: number,
@@ -82,6 +113,7 @@ export async function renderPage(
   canvas.width = width
   canvas.height = height
   await page.render({ canvas, viewport }).promise
+  checkFonts(page)
   return canvas
 }
 
