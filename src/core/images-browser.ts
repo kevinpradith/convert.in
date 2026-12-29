@@ -8,7 +8,7 @@
  * JPEG XL outside Safari, AVIF on anything old enough.
  */
 import {
-  decodeWithCodec,
+  decodeInSrgb,
   isImageFormat,
   needsSafari,
   sniff,
@@ -131,6 +131,6 @@ export async function decodeImage(bytes: Uint8Array): Promise<Pixels> {
     // WebAssembly, which would run out of memory more slowly.
     if (refused instanceof Error && refused.message.includes('canvas can hold')) throw refused
     if (!isImageFormat(format)) throw refusal(format, refused)
-    return decodeWithCodec(bytes, format)
+    return decodeInSrgb(bytes, format)
   }
 }

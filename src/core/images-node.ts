@@ -8,7 +8,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { decodeWithCodec, isImageFormat, needsSafari, sniff, type Pixels } from './images.ts'
+import { decodeInSrgb, isImageFormat, needsSafari, sniff, type Pixels } from './images.ts'
 
 /**
  * The codecs are built for the web, so they ask for their .wasm over fetch.
@@ -47,5 +47,5 @@ export async function decodeImage(bytes: Uint8Array): Promise<Pixels> {
         `the only decoder for it is the one ${whose} has built in`,
     )
   }
-  return decodeWithCodec(bytes, format)
+  return decodeInSrgb(bytes, format)
 }
