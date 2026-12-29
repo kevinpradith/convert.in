@@ -414,48 +414,68 @@ GUARD = """
 """
 
 
+def converted(page, current, file, target='png'):
+    """The file that comes down for this picture, or what is said instead."""
+    clear = current.get_by_role('button', name='Clear', exact=True)
+    if clear.count():
+        clear.click()
+    current.locator('input[type=file]').set_input_files(str(FIXTURES / file))
+    current.get_by_role('combobox', name='To').select_option(target)
+    current.get_by_role('button', name=re.compile(r'^Convert \d')).click()
+    download = current.get_by_role('button', name=re.compile('^Download'))
+    alert = current.get_by_role('alert')
+    download.or_(alert).first.wait_for(timeout=20000)
+    if alert.count():
+        return b'', alert.inner_text()
+    with page.expect_download(timeout=20000) as caught:
+        download.click()
+    return pathlib.Path(caught.value.path()).read_bytes(), ''
+
+
+def without_a_connection(browser):
+    """What a tool has fetched it keeps. The README promises as much: what was
+    used goes on without a connection, for as long as the page stays open."""
+    page, current = opened(browser, 'Convert images')
+    before, told = converted(page, current, 'solid.png', 'webp')
+    page.get_by_role('button', name='PDF to images').click()
+    current.locator('input[type=file]').set_input_files(str(FIXTURES / 'cjk.pdf'))
+    said(current.locator('img').first)
+
+    page.context.set_offline(True)
+    current.locator('input[type=file]').set_input_files(str(FIXTURES / 'plain.pdf'))
+    told = said(current.locator('img').nth(2).or_(current.get_by_role('alert')).first)
+    check(current.locator('img').count() == 3, f'the pages of a PDF are drawn ({told!r:.60})')
+    page.get_by_role('button', name='Convert images').click()
+    after, told = converted(page, current, 'solid.png', 'webp')
+    check(before == after != b'', f'and a picture converts to the same file ({told!r:.60})')
+    page.close()
+
+
 def by_way_of_a_canvas(browser):
     """A canvas is how a browser hands over the pixels of a picture, and it does
     not always hand over what was on it."""
-    def to_png(page, current, file):
-        """The file that comes down for this picture, or what is said instead."""
-        clear = current.get_by_role('button', name='Clear', exact=True)
-        if clear.count():
-            clear.click()
-        current.locator('input[type=file]').set_input_files(str(FIXTURES / file))
-        current.get_by_role('combobox', name='To').select_option('png')
-        current.get_by_role('button', name=re.compile(r'^Convert \d')).click()
-        download = current.get_by_role('button', name=re.compile('^Download'))
-        alert = current.get_by_role('alert')
-        download.or_(alert).first.wait_for(timeout=20000)
-        if alert.count():
-            return b'', alert.inner_text()
-        with page.expect_download(timeout=20000) as caught:
-            download.click()
-        return pathlib.Path(caught.value.path()).read_bytes(), ''
-
     page, current = opened(browser, 'Convert images')
-    saved, told = to_png(page, current, 'veiled.png')
+    saved, told = converted(page, current, 'veiled.png')
     check(pixels(saved) == VEILED,
           f'every colour under every degree of transparency survives ({told!r:.60})')
     # This one says that its numbers are amounts of light, which the browser
     # follows and no codec here does.
-    saved, told = to_png(page, current, 'veiled-linear.png')
+    saved, told = converted(page, current, 'veiled-linear.png')
     lifted = max((new - old for at, (new, old) in enumerate(zip(pixels(saved), VEILED))
                   if VEILED[at | 3] == 255), default=0)
     check(lifted > 40, f'and the browser is believed about what they mean ({lifted} levels)')
-    saved, told = to_png(page, current, 'moving.webp')
+    saved, told = converted(page, current, 'moving.webp')
     check(pixels(saved) == MOVING, f'an animation is what it shows first ({told!r:.60})')
     page.close()
 
     hidden = 'this browser hides what a page draws'
     page, current = opened(browser, 'Convert images', GUARD % NOISE)
-    saved, told = to_png(page, current, 'veiled.png')
+    saved, told = converted(page, current, 'veiled.png')
     check(pixels(saved) == VEILED,
           f'where a canvas gives out noise, a PNG goes past it ({told!r:.60})')
-    saved, told = to_png(page, current, 'moving.webp')
+    saved, told = converted(page, current, 'moving.webp')
     check(pixels(saved) == MOVING, f'and so does an animation ({told!r:.60})')
-    saved, told = to_png(page, current, 'tiny.gif')
+    saved, told = converted(page, current, 'tiny.gif')
     check(hidden in told and not saved, f'a GIF cannot, and that is said ({told!r:.60})')
 
     page.get_by_role('button', name='Sign PDF').click()
@@ -488,17 +508,17 @@ def by_way_of_a_canvas(browser):
 
     page.evaluate('window.__guard = (value) => value')
     page.get_by_role('button', name='Convert images').click()
-    saved, told = to_png(page, current, 'tiny.gif')
+    saved, told = converted(page, current, 'tiny.gif')
     check(len(saved) > 0, f'once the site is allowed to look, the GIF converts ({told!r:.60})')
     page.close()
 
     for changed, how in (('by a bit', A_BIT), ('by a little', A_LITTLE)):
         page, current = opened(browser, 'Convert images', GUARD % how)
         for file in ('solid.png', 'veiled.png'):
-            saved, told = to_png(page, current, file)
+            saved, told = converted(page, current, file)
             check(pixels(saved) == pixels((FIXTURES / file).read_bytes()),
                   f'where a canvas is off {changed}, {file} is not ({told!r:.60})')
-        saved, told = to_png(page, current, 'tiny.gif')
+        saved, told = converted(page, current, 'tiny.gif')
         check(len(saved) > 0, f'and a GIF is not turned away for it ({told!r:.60})')
         page.close()
 
@@ -1406,6 +1426,9 @@ def run():
         check(len(reader.pages) == 3, f'the pages survived ({len(reader.pages)})')
         blank = PdfReader(io.BytesIO((FIXTURES / 'plain.pdf').read_bytes()))
         check(not blank.is_encrypted, 'the source on disk was not touched')
+
+        print('== a tool that was used needs no connection ==')
+        without_a_connection(browser)
 
         print('== a picture that goes over a canvas ==')
         by_way_of_a_canvas(browser)

@@ -30,7 +30,7 @@ COMMANDS
   convert <img...> --to <f>   Between PNG, JPEG, WebP, AVIF and JPEG XL
   compress <pdf...>           Re-encode the pictures inside a PDF
   sign    <pdf...> <sig.png>  Draw a signature image onto a page
-  images  <img...>            JPEG and PNG into one PDF, one image per page
+  images  <img...>            Images into one PDF, one on each page
   merge   <pdf...>            Join PDFs in the order given
   select  <pdf...> <pages>    Keep those pages in that order: reorder, delete, extract
   rotate  <pdf...> [degrees]  Turn pages, 90 by default
@@ -139,10 +139,11 @@ THE WEB APP
     compress                      Compress PDF
     sign                          Sign PDF
     images                        Images to PDF
-    merge, select, rotate, split  Organize PDF
+    merge, select, rotate         Organize PDF
+    split, resize                 Organize PDF
     watermark, number             Stamp PDF
     protect, unlock               Protect PDF
-    clean                         Clean PDF
+    info, clean                   Clean PDF
     (no command)                  PDF to images and Redact PDF, which need a
                                   canvas
 
@@ -155,9 +156,9 @@ THE WEB APP
 
 MAKING A PDF SMALLER
   compress re-encodes the JPEG images inside the document. That is where nearly
-  all the weight of a scan is, so a scanned file typically comes back 60 to 90
-  percent smaller. --max-side is worth more than --quality on anything scanned
-  above 300 dpi, because the extra pixels cannot be seen at printing size.
+  all the weight of a scan is, so a scan is what shrinks most. --max-side is
+  worth more than --quality on anything scanned above 300 dpi, because the extra
+  pixels cannot be seen at printing size.
 
     compress scan.pdf                         quality 55, sizes untouched
     compress scan.pdf --max-side 1600         cap the long edge as well
@@ -201,9 +202,10 @@ FORMATS
   and TIFF, because the only decoders for those are the ones a browser already
   has.
 
-  The codecs are the ones Squoosh settled on after measuring: MozJPEG, libwebp,
-  libavif, libjxl and Oxipng, as WebAssembly. The same builds run in the browser
-  app, so a file converted there and here comes out identical.
+  The codecs come from Squoosh: MozJPEG, libwebp, libavif, libjxl and Oxipng, as
+  WebAssembly. The same builds run in the browser app. In Chrome, a PNG, JPEG or
+  WebP turned into one of those three comes out the same there, byte for byte.
+  With AVIF and JPEG XL the bytes differ and the picture looks the same.
 
   Quality is 1 to 100 and the scales are not comparable between formats, so the
   defaults are not the same number. They are the settings measured to look
@@ -225,13 +227,14 @@ FORMATS
   taken for.
 
   A sideways photo is turned the right way up. JPEG records the camera angle in
-  a tag rather than in the pixels, and no other format carries that tag, so the
-  rotation is applied to the pixels instead.
+  a tag rather than in the pixels. The turn is made in the pixels instead, so it
+  holds in every program.
 
   Transparency is flattened for JPEG, which has no alpha channel, onto
   --background. Every other format keeps it.
 
-  Animation is not kept. An animated GIF or WebP converts as its first frame.
+  Animation is not kept. An animated WebP converts as its first frame, and so
+  does a GIF in the browser app.
 
 SECURITY
   Passwords are asked for rather than taken as arguments, because a password in
@@ -255,7 +258,8 @@ SECURITY
 
   A file locked only by a permissions password opens with an empty password,
   which is what every reader does, so protect and unlock take one without being
-  told: there is no secret to supply and nothing asks for one.
+  told: there is no secret to supply and nothing asks for one. The other commands
+  open it the same way, and what they write carries no restrictions.
 
   Given --permissions-password on its own, protect does not ask for an open
   password: a permissions-only file is a real thing to want. To set both you
@@ -279,9 +283,9 @@ SECURITY
   and a file with only a permissions password comes apart with no password at
   all. Only an open password stops a document from being read. AES in
   CBC mode carries no integrity check, so encryption hides the contents but
-  does not prove the file arrived the way it left; a signature does that, and
-  this tool does not sign. And offline guessing is still the attack that
-  matters, so the open password is the whole strength.
+  does not prove the file arrived the way it left; a digital signature does
+  that, and sign does not make one. And offline guessing is still the attack
+  that matters, so the open password is the whole strength.
 
 PAGE ORDER
   Pages follow the order the files arrive in, which is the order your shell
@@ -313,7 +317,7 @@ PAGE ORDER
 
   Bookmarks come with their pages. An outline names each page by reference, so
   copying pages leaves the whole table of contents pointing at objects that came
-  nowhere, which is why most tools drop it. merge lays the sources' outlines end
+  nowhere, which is how a document loses it. merge lays the sources' outlines end
   to end, select and split keep the entries whose pages came and reordering
   moves them along with their pages. An entry whose page was left out is dropped
   rather than pointed somewhere plausible: a bookmark that jumps to the wrong
@@ -405,7 +409,7 @@ PERINTAH
   convert <gambar...> --to <f>  Antara PNG, JPEG, WebP, AVIF dan JPEG XL
   compress <pdf...>             Encode ulang gambar di dalam PDF
   sign    <pdf...> <ttd.png>    Tempelkan gambar tanda tangan ke halaman
-  images  <gambar...>           JPEG dan PNG jadi satu PDF, satu gambar per halaman
+  images  <gambar...>           Gambar jadi satu PDF, satu di setiap halaman
   merge   <pdf...>              Gabung PDF sesuai urutan yang diberikan
   select  <pdf...> <halaman>    Ambil halaman sesuai urutan: susun ulang, hapus, petik
   rotate  <pdf...> [derajat]    Putar halaman, bawaannya 90
@@ -516,10 +520,13 @@ APLIKASI WEB
     compress                      Kompres PDF
     sign                          Tanda tangan PDF
     images                        Gambar ke PDF
-    merge, select, rotate, split  Tata PDF
+    merge, select, rotate         Tata PDF
+    split, resize                 Tata PDF
     watermark, number             Cap PDF
     protect, unlock               Kunci PDF
-    (tanpa perintah)              PDF ke gambar, karena butuh canvas
+    info, clean                   Bersihkan PDF
+    (tanpa perintah)              PDF ke gambar dan Sensor PDF, karena butuh
+                                  canvas
 
   Rentang halaman ditulis dengan cara yang sama di dua-duanya, karena parser-nya
   memang satu: ketik "1-3,7" di kotak pilih halaman pada toolbar.
@@ -531,10 +538,10 @@ APLIKASI WEB
 
 MEMPERKECIL PDF
   compress meng-encode ulang gambar JPEG di dalam dokumen. Di situlah hampir
-  semua bobot sebuah hasil pindaian berada, jadi berkas scan biasanya kembali
-  60 sampai 90 persen lebih kecil. --max-side lebih berpengaruh daripada
-  --quality untuk apa pun yang dipindai di atas 300 dpi, karena piksel
-  tambahannya tidak terlihat pada ukuran cetak.
+  semua bobot sebuah hasil pindaian berada, jadi hasil pindaianlah yang paling
+  banyak mengecil. --max-side lebih berpengaruh daripada --quality untuk apa pun
+  yang dipindai di atas 300 dpi, karena piksel tambahannya tidak terlihat pada
+  ukuran cetak.
 
     compress scan.pdf                         quality 55, ukuran tidak diubah
     compress scan.pdf --max-side 1600         batasi juga sisi terpanjang
@@ -579,9 +586,11 @@ FORMAT
   Safari juga HEIC dan TIFF, karena satu-satunya decoder untuk itu memang yang
   sudah ada di peramban.
 
-  Codec-nya yang dipilih Squoosh setelah diukur: MozJPEG, libwebp, libavif,
-  libjxl dan Oxipng, dalam bentuk WebAssembly. Build yang sama dipakai aplikasi
-  webnya, jadi berkas yang dikonversi di sana dan di sini hasilnya sama persis.
+  Codec-nya berasal dari Squoosh: MozJPEG, libwebp, libavif, libjxl dan Oxipng,
+  dalam bentuk WebAssembly. Build yang sama dipakai aplikasi webnya. Di Chrome,
+  PNG, JPEG atau WebP yang diubah menjadi salah satu dari ketiganya hasilnya sama
+  persis di sana, byte demi byte. Untuk AVIF dan JPEG XL byte-nya berbeda dan
+  gambarnya terlihat sama.
 
   Kualitasnya 1 sampai 100, dan skalanya tidak bisa dibandingkan antar format,
   jadi bawaannya sengaja beda angka. Itu setelan yang terukur terlihat setara,
@@ -603,13 +612,14 @@ FORMAT
   tanpa profil.
 
   Foto yang miring diluruskan. JPEG menyimpan sudut kameranya di sebuah tag,
-  bukan di pikselnya, dan tidak ada format lain yang membawa tag itu, jadi
-  putarannya diterapkan ke pikselnya.
+  bukan di pikselnya. Di sini pikselnya sendiri yang diputar, jadi hasilnya
+  berlaku di semua program.
 
   Transparansi diratakan untuk JPEG, yang memang tidak punya kanal alpha, ke
   atas --background. Format lain menyimpannya.
 
-  Animasi tidak ikut. GIF atau WebP beranimasi dikonversi sebagai frame pertama.
+  Animasi tidak ikut. WebP beranimasi dikonversi sebagai frame pertamanya, begitu
+  juga GIF di aplikasi webnya.
 
 KEAMANAN
   Password ditanyakan, bukan diambil dari argumen, karena password di argv
@@ -635,7 +645,8 @@ KEAMANAN
   Berkas yang hanya dikunci permissions password terbuka dengan password
   kosong, dan itulah yang dilakukan semua pembaca, jadi protect dan unlock
   menerimanya tanpa perlu diberi tahu: tidak ada rahasia untuk diserahkan dan
-  tidak ada yang menanyakannya.
+  tidak ada yang menanyakannya. Perintah lain membukanya dengan cara yang sama,
+  dan berkas yang ditulisnya tidak membawa batasan apa pun.
 
   Jika hanya --permissions-password yang diberikan, protect tidak menanyakan
   open password: berkas yang hanya dibatasi izinnya memang hal yang wajar
@@ -664,8 +675,8 @@ KEAMANAN
   dokumen supaya tidak terbaca. AES mode CBC tidak membawa pemeriksaan
   integritas, jadi enkripsi menyembunyikan isi tetapi tidak membuktikan
   berkasnya sampai dalam keadaan yang sama seperti saat dikirim; tanda tangan
-  digital yang melakukan itu, dan alat ini tidak menandatangani. Dan tebakan
-  offline tetap serangan yang paling relevan, jadi open password itulah seluruh
+  digital yang melakukan itu, dan sign tidak membuatnya. Dan tebakan offline
+  tetap serangan yang paling relevan, jadi open password itulah seluruh
   kekuatannya.
 
 URUTAN HALAMAN
@@ -700,7 +711,7 @@ URUTAN HALAMAN
 
   Bookmark ikut bersama halamannya. Sebuah outline menyebut tiap halaman lewat
   rujukan, jadi menyalin halaman meninggalkan seluruh daftar isinya menunjuk ke
-  objek yang tidak ikut pindah, dan karena itulah kebanyakan alat membuangnya.
+  objek yang tidak ikut pindah, dan begitulah sebuah dokumen kehilangannya.
   merge menyusun outline tiap sumber berurutan, select dan split menyimpan entri
   yang halamannya ikut, dan menata ulang memindahkan entrinya bersama
   halamannya. Entri yang halamannya ditinggal dibuang, bukan diarahkan ke tempat

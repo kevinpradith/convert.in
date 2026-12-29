@@ -30,10 +30,10 @@ still change between minor versions.
   the removed image and did nothing when pressed.
 - **Ctrl-C at a password question ends the run.** With several locked files it
   has to, now that one failure no longer stops the rest.
-- **HEIC and TIFF are promised where they open.** The page took both, and
-  everywhere but in Safari each of them ended in "The source image could not be
-  decoded". The page, the guides and the documents name Safari now, and a picture
-  that will not open says what can be done about it.
+- **HEIC and TIFF are promised where they open.** The page took both, and only
+  Safari has a decoder for them; in Chrome each of them ended in "The source
+  image could not be decoded". The page, the guides and the documents name Safari
+  now, and a picture that will not open says what can be done about it.
 - **`-o out/` works for a single file.** The folder was taken for the name of the
   file, so a glob that matched one picture failed with "illegal operation on a
   directory".
@@ -94,6 +94,13 @@ still change between minor versions.
   The browser app did read it. There, see-through parts of the frame keep their
   exact colours now, and a browser that hides what a page draws does not get in
   the way.
+- **The documents and both guides say what is true.** They promised that a file
+  comes out identical in the browser and at the command line, that a loaded page
+  needs no connection any more, that not even a tampered dependency could send
+  anything out, and that a PDF with restrictions has to be unlocked before the
+  other commands take it. The README is a quarter of its length now, `docs/cli.md` has
+  every command with every flag, and the tests compare both guides and that file
+  with what the program really accepts.
 
 ### Security
 
