@@ -181,6 +181,28 @@ def sideways(jpeg):
 # one proves the browser's own decoder is being reached.
 TINY_GIF = base64.b64decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7')
 
+# Four pixels, three of them see-through, as this project's own encoder wrote them.
+DOTS = bytes([200, 100, 50, 7, 20, 220, 90, 60, 90, 30, 240, 150, 255, 200, 10, 255])
+TINY_WEBP = base64.b64decode('UklGRkAAAABXRUJQVlA4TDQAAAAvAUAAEB8gECAmRGtSIFEgQFQY'
+                             '1+KPkIDo1llshzkCAaJMozBR4hnELhMK0jZgUXcj+h8P')
+# What an animation shows first when they come up on its right half.
+MOVING = bytes(8) + DOTS[:8] + bytes(8) + DOTS[8:]
+
+
+def moving_webp():
+    """Twice as wide as the dots, which are on the right first and then on the left."""
+    def chunk(name, body):
+        return name + struct.pack('<I', len(body)) + body
+
+    def frame(x):
+        # Half the way to its corner, one less than its size, how long it stays.
+        place = b''.join(value.to_bytes(3, 'little') for value in (x // 2, 0, 1, 1, 100))
+        return chunk(b'ANMF', place + b'\x02' + TINY_WEBP[12:])
+
+    return chunk(b'RIFF', b'WEBP' + chunk(b'VP8X', bytes([0x12, 0, 0, 0, 3, 0, 0, 1, 0, 0]))
+                 + chunk(b'ANIM', bytes(6)) + frame(2) + frame(0))
+
+
 # SVG is the one format where the file is markup rather than pixels, so it is the
 # one place a document could try to become code. Three ways in: a script element,
 # an event handler attribute, and an external reference. An <img> runs none of
@@ -310,6 +332,7 @@ def main():
     (FIXTURES / 'veiled.png').write_bytes(veiled_png())
     (FIXTURES / 'veiled-linear.png').write_bytes(veiled_png(gamma=100_000))
     (FIXTURES / 'tiny.gif').write_bytes(TINY_GIF)
+    (FIXTURES / 'moving.webp').write_bytes(moving_webp())
     (FIXTURES / 'hostile.svg').write_bytes(HOSTILE_SVG)
     # Big enough that the PDF built from it lands over the smallest size limit
     # the compressor offers, which is what gives that ladder somewhere to go.
@@ -421,6 +444,8 @@ def by_way_of_a_canvas(browser):
     lifted = max((new - old for at, (new, old) in enumerate(zip(pixels(saved), VEILED))
                   if VEILED[at | 3] == 255), default=0)
     check(lifted > 40, f'and the browser is believed about what they mean ({lifted} levels)')
+    saved, told = to_png(page, current, 'moving.webp')
+    check(pixels(saved) == MOVING, f'an animation is what it shows first ({told!r:.60})')
     page.close()
 
     hidden = 'this browser hides what a page draws'
@@ -428,6 +453,8 @@ def by_way_of_a_canvas(browser):
     saved, told = to_png(page, current, 'veiled.png')
     check(pixels(saved) == VEILED,
           f'where a canvas gives out noise, a PNG goes past it ({told!r:.60})')
+    saved, told = to_png(page, current, 'moving.webp')
+    check(pixels(saved) == MOVING, f'and so does an animation ({told!r:.60})')
     saved, told = to_png(page, current, 'tiny.gif')
     check(hidden in told and not saved, f'a GIF cannot, and that is said ({told!r:.60})')
 

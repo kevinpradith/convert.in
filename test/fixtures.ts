@@ -42,26 +42,64 @@ export function withSegment(jpeg: Uint8Array, marker: number, data: Uint8Array):
   return Buffer.concat([jpeg.subarray(0, 2), head, data, jpeg.subarray(2)])
 }
 
+/** A number in so many bytes, the smallest of them first. */
+const little = (value: number, bytes: number) =>
+  Buffer.from(Array.from({ length: bytes }, (_, at) => (value >> (8 * at)) & 0xff))
+
 /**
  * A JPEG with an EXIF block holding an orientation tag. Written by hand rather
- * than with a library, so the test knows exactly what the bytes say.
+ * than with a library, so the test knows exactly what the bytes say. The block
+ * starts with the order its numbers are in: II for the smallest byte first.
  */
-export function withOrientation(jpeg: Uint8Array, orientation: number): Uint8Array {
-  const tiff: number[] = []
-  const put16 = (value: number) => tiff.push(value & 0xff, (value >> 8) & 0xff)
-  const put32 = (value: number) =>
-    tiff.push(value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff, (value >> 24) & 0xff)
-  tiff.push(0x49, 0x49) // little-endian
-  put16(42)
-  put32(8) // the first directory starts straight after this header
-  put16(1) // one entry
-  put16(0x0112) // Orientation
-  put16(3) // SHORT
-  put32(1)
-  put16(orientation)
-  put16(0)
-  put32(0) // no second directory
-  return withSegment(jpeg, 0xe1, Buffer.from([0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff])) // "Exif\0\0"
+export function withOrientation(
+  jpeg: Uint8Array,
+  orientation: number,
+  order: 'II' | 'MM' = 'II',
+): Uint8Array {
+  const put = (value: number, bytes: number) =>
+    order === 'II' ? little(value, bytes) : little(value, bytes).reverse()
+  const tiff = Buffer.concat([
+    Buffer.from(`Exif\0\0${order}`, 'latin1'),
+    put(42, 2),
+    put(8, 4), // the first directory starts straight after this header
+    put(1, 2), // one entry
+    put(0x0112, 2), // Orientation
+    put(3, 2), // SHORT
+    put(1, 4),
+    put(orientation, 2),
+    put(0, 2),
+    put(0, 4), // no second directory
+  ])
+  return withSegment(jpeg, 0xe1, tiff)
+}
+
+export function webpChunk(name: string, body: Uint8Array): Buffer {
+  const named = Buffer.concat([Buffer.from(name, 'latin1'), little(body.length, 4)])
+  return Buffer.concat([named, body, Buffer.alloc(body.length % 2)])
+}
+
+/** The long form of a WebP: marks for what is in it and its size, then the chunks. */
+export function longWebp(
+  marks: number,
+  width: number,
+  height: number,
+  ...chunks: Uint8Array[]
+): Uint8Array {
+  const size = [little(width - 1, 3), little(height - 1, 3)]
+  const start = webpChunk('VP8X', Buffer.concat([little(marks, 4), ...size]))
+  return webpChunk('RIFF', Buffer.concat([Buffer.from('WEBP', 'latin1'), start, ...chunks]))
+}
+
+/** One frame of an animated WebP: a still one of that size, with a place given to it. */
+export function webpFrame(
+  still: Uint8Array,
+  [width, height]: [number, number],
+  [x, y]: [number, number] = [0, 0],
+): Buffer {
+  const place = [x / 2, y / 2, width - 1, height - 1, 100].map((value) => little(value, 3))
+  // What the long form of the still one starts with has no business in here.
+  const chunks = still.subarray(still[15] === 0x58 ? 30 : 12)
+  return webpChunk('ANMF', Buffer.concat([...place, Buffer.alloc(1), chunks]))
 }
 
 /** The picture in a document that holds one, as the document describes and stores it. */
