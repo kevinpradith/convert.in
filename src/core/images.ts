@@ -2,14 +2,19 @@
  * Image format conversion.
  *
  * Every codec here is the same WebAssembly build in both places this project
- * runs, so a file converted in the browser and the same file converted at the
- * command line come out byte for byte identical. The encoders are the ones
- * Squoosh settled on after measuring: MozJPEG, libwebp, libavif, libjxl and
- * Oxipng, packaged as @jsquash and licensed Apache-2.0.
+ * runs: MozJPEG, libwebp, libavif, libjxl and Oxipng, taken from Squoosh,
+ * packaged as @jsquash and licensed Apache-2.0. In Chrome, a PNG, JPEG or WebP
+ * made out of one of those three is the same as at the command line, byte for
+ * byte. AVIF and JPEG XL are written on several threads there and on one here,
+ * which changes the bytes and not what the picture looks like.
  *
  * They are loaded on demand. The AVIF encoder alone is 3.5 MB, and nobody
  * should pay for it to convert a PNG to a JPEG.
  */
+import { MAX_AREA } from './canvas.ts'
+import { toSrgb } from './colour.ts'
+import { ascii, firstFrame, little, readProfile, type Frame } from './image-meta.ts'
+import { part, PartMissing } from './parts.ts'
 
 /**
  * Raw pixels, RGBA, eight bits a channel. Structurally a browser ImageData,
@@ -26,9 +31,15 @@ export type ImageFormat = (typeof IMAGE_FORMATS)[number]
 
 /** Formats that can be read but not written: nothing here encodes them. */
 export const READ_ONLY_FORMATS = ['gif', 'bmp', 'tiff', 'ico', 'heic', 'svg'] as const
-export type ReadOnlyFormat = (typeof READ_ONLY_FORMATS)[number]
 
-export type SourceFormat = ImageFormat | ReadOnlyFormat
+export type SourceFormat = ImageFormat | (typeof READ_ONLY_FORMATS)[number]
+
+/** Safari has decoders for these two. No other browser does, and neither does this project. */
+const SAFARI_ONLY: readonly SourceFormat[] = ['tiff', 'heic']
+
+export function needsSafari(format: SourceFormat): boolean {
+  return SAFARI_ONLY.includes(format)
+}
 
 export interface EncodeImageOptions {
   format: ImageFormat
@@ -41,6 +52,8 @@ export interface EncodeImageOptions {
   lossless?: boolean
   /** Colour transparent pixels sit on when the target format has no alpha. */
   background?: string
+  /** Write a JPEG that keeps one number for a pixel instead of three, for a picture of greys. */
+  grey?: boolean
 }
 
 /**
@@ -130,14 +143,29 @@ function buffer(bytes: Uint8Array): ArrayBuffer {
  * Decode with the WebAssembly codecs. These read the five formats they also
  * write, and run identically in both places, so a browser too old for AVIF and
  * a command line with no decoders at all take the same path.
+ *
+ * A JPEG comes out the way up its EXIF orientation says. `asStored` leaves it
+ * lying the way it is saved, for a picture that has its place on a page already.
  */
-export async function decodeWithCodec(bytes: Uint8Array, format: ImageFormat): Promise<Pixels> {
+export async function decodeWithCodec(
+  bytes: Uint8Array,
+  format: ImageFormat,
+  { asStored = false } = {},
+): Promise<Pixels> {
   notices.length = 0
   try {
-    return await runCodec(bytes, format)
+    return await runCodec(bytes, format, asStored)
   } catch (failure) {
+    if (failure instanceof PartMissing) throw failure
     throw unreadable(format, failure)
   }
+}
+
+/** The same, with the colours put into sRGB, whatever the file was saved in. */
+export async function decodeInSrgb(bytes: Uint8Array, format: ImageFormat): Promise<Pixels> {
+  const pixels = await decodeWithCodec(bytes, format)
+  const profile = await readProfile(bytes, format)
+  return profile === null ? pixels : toSrgb(pixels, profile)
 }
 
 /**
@@ -160,6 +188,9 @@ const notices: string[] = []
 /** Codec modules already told where to put their own printing. */
 const hushed = new WeakSet<object>()
 
+/** The ones of them that have come up. */
+const running = new WeakSet<object>()
+
 interface Emscripten {
   init: (options: unknown) => Promise<unknown>
 }
@@ -172,7 +203,65 @@ async function hush(module: Emscripten): Promise<void> {
   const collect = (line: string) => {
     notices.push(line)
   }
-  await module.init({ print: collect, printErr: collect })
+  await new Promise<unknown>((resolve, reject) => {
+    module
+      .init({
+        print: collect,
+        printErr: collect,
+        onRuntimeInitialized: () => running.add(module),
+        // The AVIF and JPEG XL encoders start a thread per core and wait for
+        // all of them. They listen for one that cannot be fetched only after it
+        // has said so, and then wait for good. This is called while they set
+        // out, with the threads made and none of them heard from yet.
+        monitorRunDependencies(this: { PThread?: { unusedWorkers: Worker[] } }) {
+          for (const thread of this.PThread?.unusedWorkers ?? []) {
+            thread.addEventListener('error', reject)
+          }
+        },
+      })
+      .then(resolve, reject)
+  })
+}
+
+/**
+ * Fetch one of the Emscripten codecs, start it and put it to work.
+ *
+ * Half of the wrappers do not hand back the start they made, so whether the
+ * codec ever came up is asked afterwards. One that did not has never looked at
+ * the picture, and the next file gets to start it again.
+ */
+async function withCodec<T extends Emscripten, R>(
+  load: () => Promise<T>,
+  work: (codec: T) => Promise<R>,
+): Promise<R> {
+  const codec = await part(load)
+  try {
+    await hush(codec)
+    return await work(codec)
+  } catch (failure) {
+    if (running.has(codec)) throw failure
+    hushed.delete(codec)
+    throw new PartMissing(failure)
+  }
+}
+
+/**
+ * The two PNG codecs come from Rust and print nothing. Their wrappers remember
+ * a start that failed and never make another, so each is started from the
+ * module underneath, which does; the wrapper then finds it running.
+ */
+function pngCodec<T>(load: () => Promise<T>): Promise<T> {
+  return part(async () => {
+    await (await import('@jsquash/png/codec/pkg/squoosh_png.js')).default()
+    return load()
+  })
+}
+
+function oxipngCodec() {
+  return part(async () => {
+    await (await import('@jsquash/oxipng/codec/pkg/squoosh_oxipng.js')).default()
+    return import('@jsquash/oxipng/optimise.js')
+  })
 }
 
 /**
@@ -209,61 +298,73 @@ function unreadable(format: ImageFormat, cause: unknown): Error {
   )
 }
 
-async function runCodec(bytes: Uint8Array, format: ImageFormat): Promise<Pixels> {
+async function runCodec(
+  bytes: Uint8Array,
+  format: ImageFormat,
+  asStored: boolean,
+): Promise<Pixels> {
   const data = buffer(bytes)
   switch (format) {
     case 'png': {
-      // The only one built with wasm-bindgen rather than Emscripten, so it has
-      // no printing of its own to redirect.
-      const png = await import('@jsquash/png/decode.js')
+      const png = await pngCodec(() => import('@jsquash/png/decode.js'))
       return decoded(await png.default(data))
     }
-    case 'jpeg': {
-      const jpeg = await import('@jsquash/jpeg/decode.js')
-      await hush(jpeg)
-      // The option name reads backwards. It means "act on the EXIF orientation
-      // tag", so a photo taken sideways comes out of here the way up it is
-      // meant to be seen. Left off, a phone photo converts rotated: the tag
-      // lives in the JPEG and every format this writes to drops it.
-      return decoded(await jpeg.default(data, { preserveOrientation: true }))
-    }
+    case 'jpeg':
+      return withCodec(
+        () => import('@jsquash/jpeg/decode.js'),
+        // The option name reads backwards. It means "act on the EXIF orientation
+        // tag", so a photo taken sideways comes out of here the way up it is
+        // meant to be seen. Left off, a phone photo converts rotated: the tag
+        // lives in the JPEG and every format this writes to drops it.
+        async (jpeg) => decoded(await jpeg.default(data, { preserveOrientation: !asStored })),
+      )
     case 'webp': {
-      const webp = await import('@jsquash/webp/decode.js')
-      await hush(webp)
-      return decoded(await webp.default(data))
+      // This decoder takes one picture and refuses an animation.
+      const frame = firstFrame(bytes)
+      const picture = await withCodec(
+        () => import('@jsquash/webp/decode.js'),
+        async (webp) => decoded(await webp.default(frame === null ? data : buffer(frame.still))),
+      )
+      return frame === null ? picture : placed(picture, frame)
     }
-    case 'avif': {
-      const avif = await import('@jsquash/avif/decode.js')
-      await hush(avif)
-      return decoded(await avif.default(data))
-    }
-    case 'jxl': {
-      const jxl = await import('@jsquash/jxl/decode.js')
-      await hush(jxl)
-      return decoded(await jxl.default(data))
-    }
+    case 'avif':
+      return withCodec(
+        () => import('@jsquash/avif/decode.js'),
+        async (avif) => decoded(await avif.default(data)),
+      )
+    case 'jxl':
+      return withCodec(
+        () => import('@jsquash/jxl/decode.js'),
+        async (jxl) => decoded(await jxl.default(data)),
+      )
   }
 }
 
+/** A frame on the whole of its animation, which is clear wherever the frame does not reach. */
+function placed(frame: Pixels, { x, y, width, height }: Frame): Pixels {
+  if (x + frame.width > width || y + frame.height > height) {
+    throw new Error('a frame reaches past the edge of its animation')
+  }
+  if (frame.width === width && frame.height === height) return frame
+  checked({ width, height })
+  const data = new Uint8ClampedArray(width * height * 4)
+  const row = frame.width * 4
+  for (let line = 0; line < frame.height; line++) {
+    data.set(frame.data.subarray(line * row, (line + 1) * row), ((y + line) * width + x) * 4)
+  }
+  return { data, width, height }
+}
+
 /** A decoder that answers null has been handed something it could not parse. */
-export function decoded(pixels: Pixels | null): Pixels {
+function decoded(pixels: Pixels | null): Pixels {
   if (pixels === null) {
     throw new Error('this image could not be read: the file is damaged or cut short')
   }
   return pixels
 }
 
-function ascii(bytes: Uint8Array, at: number, length: number): string {
-  return String.fromCharCode(...bytes.subarray(at, at + length))
-}
-
 function starts(bytes: Uint8Array, ...signature: number[]): boolean {
   return signature.every((byte, index) => bytes[index] === byte)
-}
-
-function littleEndian32(bytes: Uint8Array, at: number): number {
-  if (at + 4 > bytes.length) return 0
-  return bytes[at]! | (bytes[at + 1]! << 8) | (bytes[at + 2]! << 16) | (bytes[at + 3]! << 24)
 }
 
 /**
@@ -289,7 +390,9 @@ export function sniff(bytes: Uint8Array): SourceFormat | null {
   // "BM" alone is two bytes of anything. The DIB header that follows names its
   // own length, and the handful of lengths ever written are what tells a bitmap
   // apart from a text file that happens to start with those letters.
-  if (ascii(bytes, 0, 2) === 'BM' && DIB_HEADER_SIZES.has(littleEndian32(bytes, 14))) return 'bmp'
+  if (ascii(bytes, 0, 2) === 'BM' && bytes.length >= 18) {
+    if (DIB_HEADER_SIZES.has(little(bytes, 14, 4))) return 'bmp'
+  }
   if (starts(bytes, 0x49, 0x49, 0x2a, 0x00) || starts(bytes, 0x4d, 0x4d, 0x00, 0x2a)) return 'tiff'
   if (starts(bytes, 0x00, 0x00, 0x01, 0x00)) return 'ico'
   // Both a bare JPEG XL codestream and the ISO container it can be wrapped in.
@@ -368,7 +471,7 @@ function parseColour(colour: string): [number, number, number] {
   ]
 }
 
-function hasTransparency(pixels: Pixels): boolean {
+export function hasTransparency(pixels: Pixels): boolean {
   for (let at = 3; at < pixels.data.length; at += 4) if (pixels.data[at]! < 255) return true
   return false
 }
@@ -416,7 +519,7 @@ export interface ResizeOptions {
  * the tightest of the three engines and already the point past which the
  * browser could not hold the answer anyway.
  */
-const MAX_PIXELS = 268_435_456
+const MAX_PIXELS = MAX_AREA
 
 /** What the requested caps work out to for this particular image. */
 export function resizedTo(
@@ -553,7 +656,7 @@ export function resize(pixels: Pixels, options: ResizeOptions): Pixels {
   return { data: out, width, height }
 }
 
-function clampQuality(quality: number): number {
+export function clampQuality(quality: number): number {
   if (!Number.isFinite(quality) || quality < 1 || quality > 100) {
     throw new Error('quality must be a number from 1 to 100')
   }
@@ -570,7 +673,7 @@ export async function encodeImage(
   pixels: Pixels,
   options: EncodeImageOptions,
 ): Promise<Uint8Array> {
-  const { format, lossless = false, background = '#ffffff' } = options
+  const { format, lossless = false, background = '#ffffff', grey = false } = options
   if (pixels.width < 1 || pixels.height < 1) throw new Error('the image has no pixels')
   const quality = clampQuality(options.quality ?? DEFAULT_QUALITY[format])
   if (lossless && format === 'jpeg') {
@@ -580,8 +683,9 @@ export async function encodeImage(
   const source =
     !KEEPS_ALPHA[format] && hasTransparency(pixels) ? flatten(pixels, background) : pixels
   try {
-    return await runEncoder(source, format, quality, lossless)
+    return await runEncoder(source, { format, quality, lossless, grey })
   } catch (failure) {
+    if (failure instanceof PartMissing) throw failure
     // Same story as decoding: whatever the WebAssembly says on the way out is
     // not addressed to anyone.
     throw new Error(
@@ -593,53 +697,51 @@ export async function encodeImage(
 
 async function runEncoder(
   source: Pixels,
-  format: ImageFormat,
-  quality: number,
-  lossless: boolean,
+  { format, quality, lossless, grey }: Required<Omit<EncodeImageOptions, 'background'>>,
 ): Promise<Uint8Array> {
+  const image = asImageData(source)
   switch (format) {
     case 'png': {
-      const encode = (await import('@jsquash/png/encode.js')).default
-      const optimise = (await import('@jsquash/oxipng/optimise.js')).default
+      const png = await pngCodec(() => import('@jsquash/png/encode.js'))
+      const oxipng = await oxipngCodec()
       // The Rust PNG encoder writes a correct file and makes no attempt to make
       // it small; Oxipng re-chooses the filters and reruns deflate, which on
       // flat graphics is routinely an order of magnitude. Level 2 is its own
       // default and the point where the curve flattens.
-      return new Uint8Array(await optimise(await encode(asImageData(source)), { level: 2 }))
+      return new Uint8Array(await oxipng.default(await png.default(image), { level: 2 }))
     }
-    case 'jpeg': {
-      const jpeg = await import('@jsquash/jpeg/encode.js')
-      await hush(jpeg)
-      // MozJPEG's own defaults otherwise: progressive, optimised Huffman
-      // tables, and the quantisation table tuned on MS-SSIM rather than the
-      // one from 1992.
-      return new Uint8Array(await jpeg.default(asImageData(source), { quality }))
-    }
-    case 'webp': {
-      const webp = await import('@jsquash/webp/encode.js')
-      await hush(webp)
-      // In lossless mode libwebp reads `quality` as how hard to try rather than
-      // how much to throw away, so it is pinned high instead of passed through.
-      return new Uint8Array(
-        await webp.default(
-          asImageData(source),
-          lossless ? { lossless: 1, quality: 90 } : { quality },
-        ),
+    case 'jpeg':
+      return withCodec(
+        () => import('@jsquash/jpeg/encode.js'),
+        // MozJPEG's own defaults otherwise: progressive, optimised Huffman
+        // tables, and the quantisation table tuned on MS-SSIM rather than the
+        // one from 1992. 1 is its number for a picture of greys.
+        async (jpeg) =>
+          new Uint8Array(
+            await jpeg.default(image, grey ? { quality, color_space: 1 } : { quality }),
+          ),
       )
-    }
-    case 'avif': {
-      const avif = await import('@jsquash/avif/encode.js')
-      await hush(avif)
-      return new Uint8Array(
-        await avif.default(asImageData(source), lossless ? { lossless: true } : { quality }),
+    case 'webp':
+      return withCodec(
+        () => import('@jsquash/webp/encode.js'),
+        // In lossless mode libwebp reads `quality` as how hard to try rather than
+        // how much to throw away, so it is pinned high instead of passed through.
+        async (webp) =>
+          new Uint8Array(
+            await webp.default(image, lossless ? { lossless: 1, quality: 90 } : { quality }),
+          ),
       )
-    }
-    case 'jxl': {
-      const jxl = await import('@jsquash/jxl/encode.js')
-      await hush(jxl)
-      return new Uint8Array(
-        await jxl.default(asImageData(source), lossless ? { lossless: true } : { quality }),
+    case 'avif':
+      return withCodec(
+        () => import('@jsquash/avif/encode.js'),
+        async (avif) =>
+          new Uint8Array(await avif.default(image, lossless ? { lossless: true } : { quality })),
       )
-    }
+    case 'jxl':
+      return withCodec(
+        () => import('@jsquash/jxl/encode.js'),
+        async (jxl) =>
+          new Uint8Array(await jxl.default(image, lossless ? { lossless: true } : { quality })),
+      )
   }
 }

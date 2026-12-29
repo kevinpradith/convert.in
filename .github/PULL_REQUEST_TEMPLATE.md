@@ -1,28 +1,24 @@
 ## What this changes
 
-<!-- The behaviour, not the diff. What someone using the tools would notice. -->
+<!-- What someone using the tools would notice, not the diff. -->
 
 ## Why
 
-<!-- Link the issue if there is one: Fixes #123. If there is not, say what went
-     wrong or what was missing. -->
+<!-- Link the issue if there is one: Fixes #123. If not, say what went wrong or was
+     missing. -->
 
 ## Checks
 
-<!-- Tick what you ran. Leave the rest unticked rather than guessing. -->
+<!-- Tick what you ran and leave the rest empty. CONTRIBUTING.md says how to run each. -->
 
-- [ ] `npm run typecheck`
-- [ ] `npm test`
-- [ ] `npm run build`
-- [ ] Touched `src/core/`, so the CLI was checked too: `npm run cli -- --help`
-- [ ] Touched encryption, so the independent audit was run:
-      `npm run audit:fixtures -- ./fixtures && python3 test/encryption-audit.py ./fixtures`
-- [ ] Touched the interface, the headers or anything pdf.js loads, so the browser
-      suite was run against the real build: `npm run build && npm run test:browser`
-- [ ] Added a dependency, so it is listed in `scripts/notices.mjs` and
-      `npm run notices` was run
+- [ ] `npm run typecheck`, `npm run format:check`, `npm test` and `npm run build`
+- [ ] There is a test that fails without this change
+- [ ] Touched `src/core/` or the command line: `npm run test:cli`
+- [ ] Touched encryption: `python3 test/encryption-audit.py fixtures`
+- [ ] Touched the window, the headers or pdf.js: `npm run test:browser`
+- [ ] Both guides, the documents and `CHANGELOG.md` still say what the code does
+- [ ] Added a dependency: the notices that `npm run build` wrote are in the commit
 
 ## Anything left undone
 
-<!-- A known limit, a case not covered, a follow-up worth its own issue. Saying
-     so is better than it being found later. -->
+<!-- A known limit, a case that is not covered, something for an issue of its own. -->

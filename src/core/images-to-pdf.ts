@@ -1,6 +1,8 @@
 import { PDFDocument, degrees, rgb } from '@cantoo/pdf-lib'
 import { encodeImage, sniff, type Pixels } from './images.ts'
 import { isMirrored, readImageMeta, turnFor } from './image-meta.ts'
+import { embedPicture } from './pdf-picture.ts'
+import { eachFile } from './pile.ts'
 
 export type PageSize = 'fit' | 'a4' | 'letter'
 export type Orientation = 'auto' | 'portrait' | 'landscape'
@@ -23,6 +25,8 @@ export interface ImagesToPdfOptions {
    * only JPEG and PNG go in.
    */
   decode?: (bytes: Uint8Array) => Promise<Pixels>
+  /** What to call each image when it is the one that cannot be read. */
+  names?: string[]
 }
 
 /** Page dimensions in PDF points. */
@@ -38,19 +42,6 @@ const SIZES: Record<Exclude<PageSize, 'fit'>, readonly [number, number]> = {
  */
 const DEFAULT_DPI = 96
 
-export type ImageKind = 'jpg' | 'png'
-
-/**
- * Identify the image from its magic bytes rather than its filename, so a
- * mislabelled .png that is really a JPEG still embeds correctly.
- */
-export function sniffImage(bytes: Uint8Array): ImageKind {
-  const format = sniff(bytes)
-  if (format === 'jpeg') return 'jpg'
-  if (format === 'png') return 'png'
-  throw new Error('unsupported image: expected JPEG or PNG')
-}
-
 /** A picture ready to be put on a page, with what its own metadata asked for. */
 interface Embeddable {
   bytes: Uint8Array
@@ -62,9 +53,9 @@ interface Embeddable {
 
 /**
  * PDF can carry a JPEG or a PNG and nothing else, so anything else has to
- * become one first. Handed a decoder, this turns a WebP, an AVIF or a phone's
- * HEIC into a lossless PNG on the way in; without one it says what it was
- * given rather than "unsupported image".
+ * become one first. Handed a decoder, this turns a WebP, an AVIF or, in Safari,
+ * a phone's HEIC into a lossless PNG on the way in; without one it says what it
+ * was given rather than "unsupported image".
  *
  * A JPEG or PNG goes through untouched, which keeps the conversion lossless
  * but also means nothing has looked at its EXIF orientation. That tag is
@@ -160,7 +151,7 @@ export async function imagesToPdf(
   images: Uint8Array[],
   options: ImagesToPdfOptions = {},
 ): Promise<Uint8Array> {
-  const { pageSize = 'fit', orientation = 'auto', marginPt = 0, decode } = options
+  const { pageSize = 'fit', orientation = 'auto', marginPt = 0, decode, names = [] } = options
   if (images.length === 0) throw new Error('no images given')
   if (!Number.isFinite(marginPt) || marginPt < 0) throw new Error('margin must be a number >= 0')
   if (options.dpi !== undefined && (!Number.isFinite(options.dpi) || options.dpi <= 0)) {
@@ -168,47 +159,52 @@ export async function imagesToPdf(
   }
 
   const pdf = await PDFDocument.create()
-  for (const source of images) {
-    const { bytes, turn, dpi } = await embeddable(source, decode)
-    const image =
-      sniffImage(bytes) === 'jpg' ? await pdf.embedJpg(bytes) : await pdf.embedPng(bytes)
+  const failed = await eachFile(
+    images,
+    (_, index) => names[index] ?? `image ${index + 1}`,
+    async (source) => {
+      const { bytes, turn, dpi } = await embeddable(source, decode)
+      const image = await embedPicture(pdf, bytes)
 
-    // The picture as it is meant to be looked at, which for a photo taken
-    // sideways is not the shape its pixels are stored in.
-    const turned = turn === 90 || turn === 270
-    const pixelWidth = turned ? image.height : image.width
-    const pixelHeight = turned ? image.width : image.height
-    const points = 72 / (options.dpi ?? dpi ?? DEFAULT_DPI)
+      // The picture as it is meant to be looked at, which for a photo taken
+      // sideways is not the shape its pixels are stored in.
+      const turned = turn === 90 || turn === 270
+      const pixelWidth = turned ? image.height : image.width
+      const pixelHeight = turned ? image.width : image.height
+      const points = 72 / (options.dpi ?? dpi ?? DEFAULT_DPI)
 
-    const [pageWidth, pageHeight] = pageDimensions(
-      pageSize,
-      orientation,
-      pixelWidth * points,
-      pixelHeight * points,
-      marginPt,
-    )
-    const boxWidth = pageWidth - marginPt * 2
-    const boxHeight = pageHeight - marginPt * 2
-    if (boxWidth <= 0 || boxHeight <= 0) throw new Error('margin is larger than the page')
+      const [pageWidth, pageHeight] = pageDimensions(
+        pageSize,
+        orientation,
+        pixelWidth * points,
+        pixelHeight * points,
+        marginPt,
+      )
+      const boxWidth = pageWidth - marginPt * 2
+      const boxHeight = pageHeight - marginPt * 2
+      if (boxWidth <= 0 || boxHeight <= 0) throw new Error('margin is larger than the page')
 
-    const scale = Math.min(boxWidth / pixelWidth, boxHeight / pixelHeight)
-    const width = pixelWidth * scale
-    const height = pixelHeight * scale
-    const page = pdf.addPage([pageWidth, pageHeight])
-    // Paint the page white before the picture goes on it. A PDF page has no
-    // colour of its own, so a transparent PNG shows whatever the reader puts
-    // behind it, which in a dark-mode reader is black.
-    page.drawRectangle({ x: 0, y: 0, width: pageWidth, height: pageHeight, color: rgb(1, 1, 1) })
-    const placed = anchor(turn, (pageWidth - width) / 2, (pageHeight - height) / 2, width, height)
-    page.drawImage(image, {
-      x: placed.x,
-      y: placed.y,
-      rotate: degrees(placed.degrees),
-      // Rotation happens after sizing, so these are the stored pixels' own way
-      // round, not the way the picture is looked at.
-      width: turned ? height : width,
-      height: turned ? width : height,
-    })
-  }
+      const scale = Math.min(boxWidth / pixelWidth, boxHeight / pixelHeight)
+      const width = pixelWidth * scale
+      const height = pixelHeight * scale
+      const page = pdf.addPage([pageWidth, pageHeight])
+      // Paint the page white before the picture goes on it. A PDF page has no
+      // colour of its own, so a transparent PNG shows whatever the reader puts
+      // behind it, which in a dark-mode reader is black.
+      page.drawRectangle({ x: 0, y: 0, width: pageWidth, height: pageHeight, color: rgb(1, 1, 1) })
+      const placed = anchor(turn, (pageWidth - width) / 2, (pageHeight - height) / 2, width, height)
+      page.drawImage(image, {
+        x: placed.x,
+        y: placed.y,
+        rotate: degrees(placed.degrees),
+        // Rotation happens after sizing, so these are the stored pixels' own way
+        // round, not the way the picture is looked at.
+        width: turned ? height : width,
+        height: turned ? width : height,
+      })
+    },
+  )
+  // All of them or none: a document with a page missing looks finished.
+  if (failed !== null) throw new Error(failed)
   return pdf.save()
 }

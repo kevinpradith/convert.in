@@ -20,6 +20,105 @@ still change between minor versions.
   a download name past 200 characters, were cut by length alone. An emoji is two
   units long, so a cut could keep half of one and print a replacement mark. A
   cut name can no longer end in a space or a dot either, which Windows drops.
+- **One bad file costs only itself.** A pile stopped at the first file that could
+  not be read. Everything behind it was left undone, Convert in the browser threw
+  the finished ones away as well, and on the command line nothing said which file
+  it was about. Every file gets its turn now, and each one that failed is named
+  with its reason. `images` and `merge` still write one whole document or none,
+  and name every file they could not use.
+- **Convert works after a picked image is removed.** The button went on counting
+  the removed image and did nothing when pressed.
+- **Ctrl-C at a password question ends the run.** With several locked files it
+  has to, now that one failure no longer stops the rest.
+- **HEIC and TIFF are promised where they open.** The page took both, and only
+  Safari has a decoder for them; in Chrome each of them ended in "The source
+  image could not be decoded". The page, the guides and the documents name Safari
+  now, and a picture that will not open says what can be done about it.
+- **`-o out/` works for a single file.** The folder was taken for the name of the
+  file, so a glob that matched one picture failed with "illegal operation on a
+  directory".
+- **`resize` takes A4 when no size is given,** as the guide has always said. It
+  asked for one of its five sizes instead.
+- **A file that is not there is named in words by every command.** `images`,
+  `merge`, `split`, `sign` and `info` answered with "ENOENT: no such file or
+  directory".
+- **Every example works.** One converted `*.heic`, which the command line cannot
+  read, four stood there twice, and the Indonesian ones had run together into a
+  paragraph. The tests type all of them into a shell now.
+- **A link to `bin/convert.in.mjs` runs.** `docs/cli.md` describes one, and in a
+  fresh clone the file was not marked as a program.
+- **A part of the page that does not arrive is not blamed on the file.** Tools,
+  codecs and the PDF renderer are fetched when they are first needed. Without a
+  connection by then, Convert said the encoder had given up on the image, AVIF
+  and JPEG XL could wait for ever, Compress called every picture small enough
+  already, and a scan could come out blank or a page without its Chinese, Japanese
+  or Korean text, with nothing said. Each of them says now that a part could not
+  be loaded, and once the connection is back a second try works. A script that
+  failed is the exception in older browsers, Chrome 154 among them: they ask for
+  it again only after a reload, which the message names as well.
+- **A picture keeps the colours it was saved with.** One that carries a profile
+  for wider colours than those of the web, Display P3 or Adobe RGB for example,
+  came out paler from the command line, and in a PDF made in either place. The
+  command line follows the profile now, as the browser always did, and a JPEG or
+  a PNG takes it along into the PDF, where not one of its pixels is touched. A
+  profile that is a table rather than a curve and a matrix, as some scanners
+  write, goes into a PDF too and is not followed otherwise.
+- **Compress makes a picture smaller and changes nothing else about it.** A scan
+  saved as its own negative, or as the black ink of a print, came out reversed,
+  with a black page and white letters. A photo in wider colours than those of
+  the web came out paler. One whose tag says that it lies upside down was turned
+  over, although a PDF reader pays no attention to that tag, and one whose tag
+  says that it lies on its side was passed over and stayed as big as it was.
+  Every picture keeps its colours, its direction and its place now, greys are
+  written as greys, and the few that cannot be written again without a change
+  are left alone.
+- **No space in front of a name.** A file called ". notes.pdf" was offered as
+  " notes.pdf": the dot that hides a file was taken off, the space behind it
+  stayed.
+- **A transparent picture keeps every value.** In the browser the pixels of a
+  picture go over a canvas, which holds a colour multiplied by how solid it is.
+  What was half clear came back a little different, and what was nearly clear
+  very different, although a PNG is promised to be lossless. A picture with
+  transparency is read by the codec that ships with the page now, the one that
+  the command line uses.
+- **A browser that hides what a page draws is not taken at its word.** Firefox
+  with its strictest guard against tracking, `privacy.resistFingerprinting`,
+  hands out noise in place of a drawing. Converted pictures, pages saved as
+  images and redacted pages came out as coloured stripes, and nothing said why.
+  PNG, JPEG, WebP, AVIF and JPEG XL convert there now, exactly. Everything else
+  says what the browser does and how to allow this site to look, and Organize
+  goes on without its previews. The guards of other browsers alter single bits,
+  which no longer get into those five formats either.
+- **An animated WebP can be read at the command line.** The guide promised its
+  first frame, and `convert` and `images` turned the file away as a damaged one.
+  The browser app did read it. There, see-through parts of the frame keep their
+  exact colours now, and a browser that hides what a page draws does not get in
+  the way.
+- **The documents and both guides say what is true.** They promised that a file
+  comes out identical in the browser and at the command line, that a loaded page
+  needs no connection any more, that not even a tampered dependency could send
+  anything out, and that a PDF with restrictions has to be unlocked before the
+  other commands take it. The README is a quarter of its length now, `docs/cli.md` has
+  every command with every flag, and the tests compare both guides and that file
+  with what the program really accepts.
+- **Download gives only what is on the screen.** In Redact, Stamp, Sign and
+  Protect a finished file stayed on offer when something was changed after it was
+  made, so a black box drawn then was on the screen and not in the file, and a
+  password typed then did not open it. Every change takes the finished files
+  back now and stops a run that is still going, in every tool.
+- **A tool shows the document it works on.** With a second PDF dropped while the
+  first was still being read, Redact could show the pages of one and hand over
+  the other, PDF to images went on with the wrong one, Stamp and Sign offered the
+  pages of one for both, and Organize could put the second in front of the first.
+  Clear stops the reading as well, so cleared pages no longer turn up afterwards.
+- **An empty pad is not a signature.** Switching Sign to a picture and back, or
+  clearing it and opening another file, brought up a blank pad that still counted
+  as drawn on, and the PDF came out without a signature and without a word.
+- **Three small things that differed between the tools.** The box for allowed
+  changes in Protect had no name for a screen reader, Clear in Images to PDF left
+  the message about a failed picture standing, and `compress` said "wide at most"
+  about a limit that holds for the longer side, which in most scans is the
+  height.
 
 ### Security
 

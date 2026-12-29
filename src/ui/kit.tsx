@@ -1,8 +1,9 @@
-import type {
-  ButtonHTMLAttributes,
-  InputHTMLAttributes,
-  ReactNode,
-  SelectHTMLAttributes,
+import {
+  createContext,
+  useContext,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
 } from 'react'
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
@@ -45,6 +46,42 @@ export function Button({
   )
 }
 
+/** The caption of the field a control stands in. */
+const Caption = createContext<string | undefined>(undefined)
+
+/**
+ * A caption beside a control. Deliberately not a <label>: most of these wrap a
+ * group of buttons, and a label pointing at several controls names none of them.
+ * So the control reads the caption from here, and one that needs more words
+ * than fit beside it brings an `aria-label` of its own.
+ *
+ * It wraps, so on a narrow bar the caption sits above the control it names
+ * rather than beside it. Held on one line it was the last thing in the footer
+ * that could not give way: a three-option segmented control with a word in
+ * front of it is wider than a 320 screen, and the control ran off the edge.
+ */
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex min-w-0 flex-wrap items-center gap-2">
+      <span className="text-[11px] font-medium tracking-wide text-muted uppercase">{label}</span>
+      <Caption value={label}>{children}</Caption>
+    </div>
+  )
+}
+
+export interface Option<T extends string> {
+  value: T
+  label: string
+}
+
+/** One out of several, however it is drawn. */
+interface Choice<T extends string> {
+  value: T
+  options: Option<T>[]
+  onChange: (value: T) => void
+  'aria-label'?: string
+}
+
 /**
  * Equal-width cells so the selected indicator can slide by whole steps, which
  * is a transform rather than a layout measurement.
@@ -53,13 +90,9 @@ export function Segmented<T extends string>({
   value,
   options,
   onChange,
-  label,
-}: {
-  value: T
-  options: { value: T; label: ReactNode; title?: string }[]
-  onChange: (value: T) => void
-  label?: string
-}) {
+  'aria-label': name,
+}: Choice<T>) {
+  const caption = useContext(Caption)
   const index = Math.max(
     0,
     options.findIndex((option) => option.value === value),
@@ -67,7 +100,7 @@ export function Segmented<T extends string>({
   return (
     <div
       role="radiogroup"
-      aria-label={label}
+      aria-label={name ?? caption}
       className="relative grid max-w-full shrink-0 rounded-capsule bg-fill p-[2px]"
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
     >
@@ -85,7 +118,6 @@ export function Segmented<T extends string>({
           type="button"
           role="radio"
           aria-checked={option.value === value}
-          title={option.title}
           onClick={() => onChange(option.value)}
           className={cx(
             'relative h-control-sm touch:h-10 rounded-capsule px-2.5 text-footnote font-medium',
@@ -100,16 +132,49 @@ export function Segmented<T extends string>({
   )
 }
 
-export function TextInput({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+/** What a box to type in and a box to pick from have in common. */
+const BOX =
+  'h-[28px] touch:h-touch rounded-inner bg-surface text-body ring-1 ring-line ' +
+  'focus:outline-2 focus:outline-offset-0 focus:outline-ink'
+
+export function TextInput({
+  className,
+  onChange,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange'> & {
+  onChange: (value: string) => void
+}) {
   return (
     <input
-      className={cx(
-        'h-[28px] touch:h-touch rounded-inner bg-surface px-2.5 text-body ring-1 ring-line',
-        'focus:outline-2 focus:outline-offset-0 focus:outline-ink',
-        className,
-      )}
+      aria-label={useContext(Caption)}
+      onChange={(event) => onChange(event.target.value)}
+      className={cx(BOX, 'px-2.5', className)}
       {...rest}
     />
+  )
+}
+
+/** Native select: five options is past the point a segmented control stays readable. */
+export function Select<T extends string>({
+  value,
+  options,
+  onChange,
+  'aria-label': name,
+}: Choice<T>) {
+  const caption = useContext(Caption)
+  return (
+    <select
+      aria-label={name ?? caption}
+      value={value}
+      onChange={(event) => onChange(event.target.value as T)}
+      className={cx(BOX, 'px-2')}
+    >
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
   )
 }
 
@@ -119,13 +184,11 @@ export function TextInput({ className, ...rest }: InputHTMLAttributes<HTMLInputE
  * of them are free to rebuild.
  */
 export function Slider({
-  label,
   value,
   onChange,
   min = 1,
   max = 100,
 }: {
-  label: string
   value: number
   onChange: (value: number) => void
   min?: number
@@ -135,7 +198,7 @@ export function Slider({
     <span className="flex items-center gap-2">
       <input
         type="range"
-        aria-label={label}
+        aria-label={useContext(Caption)}
         min={min}
         max={max}
         value={value}
@@ -188,49 +251,28 @@ export function Toggle({
   )
 }
 
-/** Native select: five options is past the point a segmented control stays readable. */
-export function Select({ className, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <select
-      className={cx(
-        'h-[28px] touch:h-touch rounded-inner bg-surface px-2 text-body ring-1 ring-line',
-        'focus:outline-2 focus:outline-offset-0 focus:outline-ink',
-        className,
-      )}
-      {...rest}
-    />
-  )
+/** What is worth knowing before the button is pressed. */
+export function Notice({ children }: { children: ReactNode }) {
+  return <p className="bg-fill text-body rounded-card px-3 py-2 leading-relaxed">{children}</p>
 }
 
-/**
- * A caption beside a control. Deliberately not a <label>: most of these wrap a
- * group of buttons, and a label pointing at several controls names none of them.
- *
- * It wraps, so on a narrow bar the caption sits above the control it names
- * rather than beside it. Held on one line it was the last thing in the footer
- * that could not give way: a three-option segmented control with a word in
- * front of it is wider than a 320 screen, and the control ran off the edge.
- */
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+/** A line above the files, as wide as the list of them. */
+export function Hint({ children }: { children: ReactNode }) {
   return (
-    <div role="group" aria-label={label} className="flex min-w-0 flex-wrap items-center gap-2">
-      <span className="text-[11px] font-medium tracking-wide text-muted uppercase">{label}</span>
+    <p className="text-muted text-footnote mx-auto w-full max-w-[720px] px-5 pt-4 sm:px-8">
       {children}
-    </div>
+    </p>
   )
 }
 
 /* Monochrome line icons on a 16-unit grid, sized to the 13px text baseline. */
 
-function Icon({
-  children,
-  size = 14,
-  stroke = 1.4,
-}: {
-  children: ReactNode
+export interface IconProps {
   size?: number
   stroke?: number
-}) {
+}
+
+export function Icon({ children, size = 14, stroke = 1.4 }: IconProps & { children: ReactNode }) {
   return (
     <svg
       viewBox="0 0 16 16"
@@ -254,10 +296,11 @@ export const MenuIcon = () => (
   </Icon>
 )
 
-interface IconProps {
-  size?: number
-  stroke?: number
-}
+export const CrossIcon = ({ size = 10, stroke = 2 }: IconProps) => (
+  <Icon size={size} stroke={stroke}>
+    <path d="M4 4l8 8M12 4l-8 8" />
+  </Icon>
+)
 
 export const PlusIcon = () => (
   <Icon>
@@ -287,84 +330,5 @@ export const DownloadIcon = () => (
 export const CheckIcon = () => (
   <Icon>
     <path d="M3.5 8.5 6.5 11.5l6-7" />
-  </Icon>
-)
-
-export const LockIcon = ({ size = 40, stroke = 0.9 }: IconProps) => (
-  <Icon size={size} stroke={stroke}>
-    <rect x="3.5" y="7" width="9" height="6.5" rx="1.8" />
-    <path d="M5.75 7V5.25a2.25 2.25 0 0 1 4.5 0V7" />
-  </Icon>
-)
-
-export const StampIcon = ({ size = 40, stroke = 0.9 }: IconProps) => (
-  <Icon size={size} stroke={stroke}>
-    <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-    <path d="M5 11 11 5M5.5 5.5h.01M10.5 10.5h.01" />
-  </Icon>
-)
-
-/** The converter's mark: one picture turning into another. */
-export const SwapIcon = ({ size = 40, stroke = 0.9 }: IconProps) => (
-  <Icon size={size} stroke={stroke}>
-    <rect x="1.5" y="3" width="8" height="7" rx="1.8" />
-    <path d="M3 8.5 5 6.5l1.5 1.5" />
-    <path d="M8 13h5.5M11.5 11 13.5 13l-2 2" />
-  </Icon>
-)
-
-/** Compression: a page squeezed inwards from both sides. */
-export const CompressIcon = ({ size = 40, stroke = 0.9 }: IconProps) => (
-  <Icon size={size} stroke={stroke}>
-    <rect x="3" y="2" width="10" height="12" rx="2" />
-    <path d="M5.5 6.5h5M8 4.5v2M8 9.5v2M5.5 9.5h5" />
-  </Icon>
-)
-
-/** A signature: a written stroke over the line it sits on. */
-export const SignIcon = ({ size = 40, stroke = 0.9 }: IconProps) => (
-  <Icon size={size} stroke={stroke}>
-    <path d="M2.5 9.5c2-4 3-4.5 4-1s2 2 3-1 1.5-1 2 1" />
-    <path d="M2.5 13h11" />
-  </Icon>
-)
-
-export const ImageIcon = ({ size = 40, stroke = 0.9 }: IconProps) => (
-  <Icon size={size} stroke={stroke}>
-    <rect x="2" y="3" width="12" height="10" rx="2.5" />
-    <circle cx="5.75" cy="6.25" r="1" />
-    <path d="M2.5 11 6 8l2.5 2 2-1.5L13.5 11" />
-  </Icon>
-)
-
-export const PagesIcon = ({ size = 40, stroke = 0.9 }: IconProps) => (
-  <Icon size={size} stroke={stroke}>
-    <rect x="2" y="2.5" width="8" height="11" rx="2" />
-    <path d="M12 4.5a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2" />
-  </Icon>
-)
-
-export const ExportIcon = ({ size = 40, stroke = 0.9 }: IconProps) => (
-  <Icon size={size} stroke={stroke}>
-    <rect x="2" y="2.5" width="7.5" height="11" rx="2" />
-    <path d="M12 6.5h2v7h-7v-2" />
-  </Icon>
-)
-
-/** A page with its label peeled off: what the file says about itself, removed. */
-export const TagIcon = ({ size = 40, stroke = 0.9 }: IconProps) => (
-  <Icon size={size} stroke={stroke}>
-    <path d="M3 2.5h6L13 6.5v7a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 2 13.5v-9.5A1.5 1.5 0 0 1 3 2.5Z" />
-    <path d="M9 2.5v4h4" />
-    <path d="m5.5 11.5 4-3M5.5 8.5l4 3" />
-  </Icon>
-)
-
-/** A marker drawing a bar across a line: what redaction looks like. */
-export const MarkerIcon = ({ size = 40, stroke = 0.9 }: IconProps) => (
-  <Icon size={size} stroke={stroke}>
-    <rect x="2" y="9.5" width="12" height="3.5" rx="1" />
-    <path d="M4.5 9.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 11.5 5v4.5" />
-    <path d="M6.5 3.5V2.5h3v1" />
   </Icon>
 )

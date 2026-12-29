@@ -1,14 +1,9 @@
 import { useState } from 'react'
 import { describeMetadata, stripMetadata, type MetadataReport } from '../../core/pdf-metadata.ts'
 import { humanSize } from '../../core/units.ts'
-import { FileList, useBatch, type Item } from '../batch.tsx'
-import { FilePicker } from '../Dropzone.tsx'
-import { Spacer, Workspace } from '../Workspace.tsx'
-import { Button, DownloadIcon, PlusIcon, TagIcon } from '../kit.tsx'
+import { Actions, BatchWorkspace, FileList, pdfOf, useBatch, type Item } from '../batch.tsx'
+import { Hint } from '../kit.tsx'
 import { useT } from '../i18n.ts'
-import { stem, toBlob } from '../files.ts'
-
-const ACCEPT = '.pdf'
 
 export function Clean() {
   const t = useT()
@@ -34,78 +29,24 @@ export function Clean() {
     await batch.run(async (item) => {
       const report = found[item.id] ?? (await describeMetadata(item.bytes))
       if (!report.any) return { note: t.clean.alreadyClean }
-      const bytes = await stripMetadata(item.bytes)
       return {
-        result: {
-          blob: toBlob(bytes, 'application/pdf'),
-          name: `${stem(item.name)}-clean.pdf`,
-          size: bytes.length,
-        },
+        result: pdfOf(item, 'clean', await stripMetadata(item.bytes)),
         note: t.clean.removed(report.entries.length, report.xmp),
       }
     }, t.clean.working)
   }
 
-  const loaded = batch.items.length > 0
-
   return (
-    <Workspace
-      title={t.tools.clean.label}
-      accept={ACCEPT}
-      onFiles={(files) => void load(files)}
-      error={batch.error}
-      busy={batch.busy}
-      empty={
-        loaded
-          ? undefined
-          : { icon: <TagIcon />, title: t.clean.emptyTitle, hint: t.clean.emptyHint }
-      }
-      toolbar={
-        loaded ? (
-          <>
-            <FilePicker accept={ACCEPT} onFiles={(files) => void load(files)}>
-              <Button>
-                <PlusIcon />
-                {t.batch.add}
-              </Button>
-            </FilePicker>
-            <span className="text-muted text-body hidden truncate sm:inline">
-              {t.batch.count(batch.items.length)}
-            </span>
-            <Spacer />
-            <Button variant="ghost" onClick={batch.clear}>
-              {t.clear}
-            </Button>
-          </>
-        ) : undefined
-      }
-      footer={
-        loaded ? (
-          <>
-            <Spacer />
-            {batch.results.length > 0 && (
-              <Button onClick={() => void batch.download()}>
-                <DownloadIcon />
-                {t.batch.download(batch.results.length)}
-              </Button>
-            )}
-            <Button variant="primary" onClick={() => void run()} disabled={batch.busy !== null}>
-              {batch.busy ?? t.clean.run}
-            </Button>
-          </>
-        ) : undefined
-      }
+    <BatchWorkspace
+      tool="clean"
+      batch={batch}
+      onFiles={load}
+      footer={<Actions batch={batch} label={t.clean.run} onRun={run} />}
     >
-      {loaded && (
-        <>
-          <p className="text-muted text-footnote mx-auto w-full max-w-[720px] px-5 pt-4 sm:px-8">
-            {t.clean.hint}
-          </p>
-          <FileList items={batch.items} onRemove={batch.remove} />
-          <Sheets items={batch.items} found={found} />
-        </>
-      )}
-    </Workspace>
+      <Hint>{t.clean.hint}</Hint>
+      <FileList batch={batch} />
+      <Sheets items={batch.items} found={found} />
+    </BatchWorkspace>
   )
 }
 

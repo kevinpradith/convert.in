@@ -12,15 +12,18 @@ Usage:
     python3 test/cli-smoke.py
 """
 
-import io
+import os
 import pathlib
+import re
+import shlex
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
-import zlib
+from concurrent.futures import ThreadPoolExecutor
+from fnmatch import fnmatch
 
+from by_hand import grey_png, pdf_file
 from pypdf import PdfReader, PdfWriter
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -50,24 +53,32 @@ def run(*args, stdin='', expect=0):
     return done.returncode, said
 
 
-def png(width, height, grey=90):
-    """A minimal truecolour PNG, built here so the repo carries no binaries."""
-    def chunk(kind, body):
-        return (
-            struct.pack('>I', len(body))
-            + kind
-            + body
-            + struct.pack('>I', zlib.crc32(kind + body))
-        )
+def interrupted(*args):
+    """Run the CLI in a terminal and press Ctrl-C at every question it asks."""
+    import pty
+    import signal
 
-    header = struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
-    raw = b''.join(b'\x00' + bytes([grey, grey, grey]) * width for _ in range(height))
-    return (
-        b'\x89PNG\r\n\x1a\n'
-        + chunk(b'IHDR', header)
-        + chunk(b'IDAT', zlib.compress(raw))
-        + chunk(b'IEND', b'')
-    )
+    child, terminal = pty.fork()
+    if child == 0:
+        os.chdir(ROOT)
+        os.execvp(CLI[0], CLI + [str(a) for a in args])
+    signal.alarm(60)
+    said = b''
+    pressed = 0
+    while True:
+        try:
+            chunk = os.read(terminal, 4096)
+        except OSError:  # Linux says so when the other end is gone
+            break
+        if not chunk:
+            break
+        said += chunk
+        if said.count(b'Password: ') > pressed:
+            os.write(terminal, b'\x03')
+            pressed += 1
+    signal.alarm(0)
+    _, status = os.waitpid(child, 0)
+    return os.waitstatus_to_exitcode(status), said.decode(errors='replace')
 
 
 def pages_of(path):
@@ -75,10 +86,7 @@ def pages_of(path):
 
 
 def outlined_pdf():
-    """A four-page document with a two-level table of contents.
-
-    Written out by hand because the point of reading it back with pypdf is that
-    nothing which produced it also read it."""
+    """A four-page document with a two-level table of contents."""
     objects = [
         b'<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>',
         b'<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 10 0 R] /Count 4 >>',
@@ -93,20 +101,7 @@ def outlined_pdf():
         b'<< /Title (Section 2.1) /Parent 8 0 R /Dest [10 0 R /XYZ 0 200 0] >>',
         b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>',
     ]
-    out = bytearray(b'%PDF-1.7\n%\xe2\xe3\xcf\xd3\n')
-    offsets = []
-    for number, body in enumerate(objects, 1):
-        offsets.append(len(out))
-        out += b'%d 0 obj\n' % number + body + b'\nendobj\n'
-    start = len(out)
-    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objects) + 1)
-    for offset in offsets:
-        out += b'%010d 00000 n \n' % offset
-    out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (
-        len(objects) + 1,
-        start,
-    )
-    return bytes(out)
+    return pdf_file(objects)
 
 
 def bookmarks_of(path):
@@ -123,6 +118,78 @@ def bookmarks_of(path):
 
     walk(reader.outline)
     return found
+
+
+def documented():
+    """Every command that a guide, the README or docs/cli.md tells people to type."""
+    texts = [run('help', lang)[1] for lang in ('en', 'id')]
+    for document in ('README.md', 'docs/cli.md'):
+        source = (ROOT / document).read_text(encoding='utf-8')
+        texts += re.findall(r'^```sh\n(.*?)^```', source, re.DOTALL | re.MULTILINE)
+    # Without the remark behind it: "# ..." in a document, three spaces in a guide.
+    lines = re.findall(r'^ *(convert\.in [^ <][^<\n]*?)(?: +#| {3}|$)', '\n'.join(texts), re.MULTILINE)
+    return sorted(set(lines))
+
+
+def examples(work):
+    """Type each of them into a shell, in a folder with the files it names.
+
+    Returns how many there are, and what went wrong with the ones that failed.
+    """
+    files = work / 'files'
+    files.mkdir()
+    for name in ('photo', 'foto', 'logo', 'signature', 'shot', 'shot-1', 'shot-2'):
+        (files / f'{name}.png').write_bytes(grey_png(300, 200))
+    # One picture for *.avif, on purpose: a glob does not say how many it finds.
+    run('convert', files / 'photo.png', '--to', 'avif')
+    run('convert', files / 'photo.png', '--to', 'jpeg', '-o', files / 'scan-1.jpg')
+    run('images', *[files / 'shot.png'] * 12, '--size', 'a4', '-o', files / 'scan.pdf')
+    run('protect', files / 'scan.pdf', '--open-password', 'hunter2', '-o', files / 'locked.pdf')
+    for source, copies in {
+        'scan-1.jpg': ['scan-2.jpg'],
+        'locked.pdf': ['terkunci.pdf'],
+        'scan.pdf': [f'{name}.pdf' for name in (
+            'part-1', 'part-2', 'book', 'report', 'offer', 'passport',
+            'bagian-1', 'bagian-2', 'buku', 'laporan', 'penawaran', 'paspor')],
+    }.items():
+        for name in copies:
+            shutil.copy(files / source, files / name)
+
+    # The way docs/cli.md puts the command on somebody's PATH. A link to a file
+    # that may not be run is passed over, and a convert.in installed elsewhere
+    # would answer for it.
+    link = work / 'bin' / 'convert.in'
+    link.parent.mkdir()
+    link.symlink_to(CLI[1])
+    environment = {**os.environ, 'PATH': f'{link.parent}{os.pathsep}{os.environ["PATH"]}'}
+    if shutil.which('convert.in', path=environment['PATH']) != str(link):
+        return 0, ['a link to bin/convert.in.mjs cannot be run']
+
+    def attempt(numbered):
+        number, command = numbered
+        words = shlex.split(command)
+        folder = work / f'example-{number}'
+        folder.mkdir()
+        for before, word in zip(words, words[1:]):
+            inside, _, wanted = word.rpartition('/')
+            for file in files.iterdir():
+                # A locked file only where the example is about one.
+                locked = file.name in ('locked.pdf', 'terkunci.pdf') and '*' in wanted
+                if before != '-o' and fnmatch(file.name, wanted) and not locked:
+                    (folder / inside).mkdir(exist_ok=True)
+                    shutil.copy(file, folder / inside)
+        found = set(folder.rglob('*'))
+        done = subprocess.run(['sh', '-c', command], cwd=folder, env=environment,
+                              input='hunter2\n', capture_output=True, text=True)
+        if done.returncode != 0:
+            return f'{command}: {(done.stdout + done.stderr).strip()[-200:]}'
+        if words[1] not in ('--help', 'help', 'info') and set(folder.rglob('*')) == found:
+            return f'{command}: wrote nothing'
+        return None
+
+    commands = documented()
+    with ThreadPoolExecutor(4) as several:
+        return len(commands), [said for said in several.map(attempt, enumerate(commands)) if said]
 
 
 def main():
@@ -150,11 +217,20 @@ def smoke(work):
     code, said = run('convert', expect=1)
     check(code == 1 and 'no images given' in said, 'a command with no input says so')
 
+    if sys.platform != 'win32':
+        shell = work / 'shell'
+        shell.mkdir()
+        count, failed = examples(shell)
+        check(count > 30 and failed == [],
+              f'every command that the guides and the documents show works ({count})')
+        for said in failed:
+            print('  ---- ' + said)
+
     print()
     print('== images in, PDF out ==')
     # Big enough that the pages they become have room for a signature stamp.
     for index, name in enumerate(['shot1.png', 'shot2.png', 'shot10.png']):
-        (work / name).write_bytes(png(600 + index * 100, 400))
+        (work / name).write_bytes(grey_png(600 + index * 100, 400))
     code, _ = run('images', work / 'shot1.png', work / 'shot2.png', work / 'shot10.png',
                   '-o', work / 'album.pdf')
     check(code == 0 and pages_of(work / 'album.pdf') == 3, 'images makes one page per picture')
@@ -235,6 +311,8 @@ def smoke(work):
     sizes = [f'{round(float(p.mediabox.width))}x{round(float(p.mediabox.height))}'
              for p in PdfReader(str(work / 'lt.pdf')).pages]
     check(code == 0 and sizes == ['612x792'] * 3, f'and the sheet can be forced ({sizes})')
+    code, _ = run('resize', work / 'album.pdf')
+    check(code == 0 and (work / 'album-a4.pdf').exists(), 'without a size it is A4')
     code, said = run('resize', work / 'album.pdf', '--size', 'a9', '-o', work / 'no.pdf', expect=1)
     check(code == 1 and 'a4' in said, 'a paper size nobody has is refused by name')
 
@@ -256,6 +334,17 @@ def smoke(work):
           'and says why nothing happened rather than showing 0%')
     code, said = run('compress', source, '--max-size', '5mb', '-o', work / 'under.pdf')
     check(code == 0 and 'already' in said, 'a file already under the limit is left alone')
+
+    # Taller than it is wide, as most scans are: a cap on the longer side is not
+    # one on the width.
+    (work / 'tall.png').write_bytes(grey_png(400, 600))
+    run('convert', work / 'tall.png', '--to', 'jpeg', '-o', work / 'tall.jpg')
+    run('images', work / 'tall.jpg', '-o', work / 'tall.pdf')
+    code, said = run('compress', work / 'tall.pdf', '--max-side', '300', '-o', work / 'capped.pdf')
+    [picture] = PdfReader(str(work / 'capped.pdf')).pages[0]['/Resources']['/XObject'].values()
+    inside = picture['/Width'], picture['/Height']
+    check(code == 0 and inside == (200, 300), f'--max-side caps the longer side ({inside})')
+    check('no side over 300px' in said, f'and says so ({said.strip()[-90:]!r})')
 
     print()
     print('== passwords ==')
@@ -330,13 +419,76 @@ def smoke(work):
 
     # Two inputs whose names collide would write one file twice. Every output
     # path is worked out before the first byte is written, so this stops early.
-    (work / 'a.png').write_bytes(png(10, 10))
+    (work / 'a.png').write_bytes(grey_png(10, 10))
     nested = work / 'deep'
     nested.mkdir()
-    (nested / 'a.png').write_bytes(png(10, 10))
+    (nested / 'a.png').write_bytes(grey_png(10, 10))
     code, said = run('convert', work / 'a.png', nested / 'a.png', '--to', 'webp',
                      '-o', work / 'out', expect=1)
     check(code == 1 and 'twice' in said, 'two inputs that would collide stop before writing')
+
+    print()
+    print('== a folder for one file ==')
+    # "-o out/" was a file with an odd name when a glob matched one picture, and
+    # opening it failed with "illegal operation on a directory".
+    code, _ = run('convert', work / 'a.png', '--to', 'webp', '-o', f"{work / 'one'}/")
+    check(code == 0 and (work / 'one' / 'a.webp').exists(), 'a slash at the end makes it a folder')
+    code, said = run('convert', work / 'a.png', '--to', 'webp', '-o', work / 'one', expect=1)
+    check(code == 1 and f"{work / 'one' / 'a.webp'} already exists" in said,
+          'a folder that is there needs no slash, and what is in it is safe')
+    code, _ = run('images', work / 'a.png', work / 'shot1.png', '-o', work / 'one')
+    check(code == 0 and pages_of(work / 'one' / 'a.pdf') == 2, 'images puts its document in one too')
+    code, said = run('info', work / 'album.pdf', work / 'gone.pdf', expect=1)
+    check(code == 1 and said.strip() == f"convert.in: {work / 'gone.pdf'} does not exist.",
+          'a file that is not there stops a pile before it starts')
+    for command, missing in [('images', 'gone.png'), ('merge', 'gone.pdf')]:
+        code, said = run(command, work / missing, '-o', f"{work / 'none'}/", expect=1)
+        check(code == 1 and f'{missing} does not exist.' in said and not (work / 'none').exists(),
+              f'{command} names a file that is not there, and makes no folder for it')
+
+    print()
+    print('== one bad file in a pile ==')
+    # A folder of forty where the third is damaged still holds thirty-nine good
+    # ones. The run used to stop at the third, name no file, and leave the rest
+    # undone.
+    pile = work / 'pile'
+    pile.mkdir()
+    for name in ['one.png', 'three.png']:
+        (pile / name).write_bytes(grey_png(40, 30))
+    (pile / 'two.png').write_bytes(b'this is not a picture at all\n')
+    pictures = [pile / 'one.png', pile / 'two.png', pile / 'three.png']
+    code, said = run('convert', *pictures, '--to', 'jpeg', '-o', pile / 'jpegs', expect=1)
+    made = sorted(p.name for p in (pile / 'jpegs').iterdir())
+    check(made == ['one.jpg', 'three.jpg'], f'the pictures around it are converted ({made})')
+    check(code == 1, 'the exit code says that one was not')
+    check(f"{pile / 'two.png'}: this file is not an image" in said, 'and so does a line with its name')
+
+    # Three outputs that hold every file or none: a page or a chapter missing
+    # from the middle is not something anybody would notice.
+    code, said = run('images', *pictures, '-o', pile / 'album.pdf', expect=1)
+    check(code == 1 and 'two.png: ' in said and 'one.png' not in said,
+          'images names the picture it could not read')
+    check(not (pile / 'album.pdf').exists(), 'and writes no document without it')
+
+    (pile / 'broken.pdf').write_bytes(b'this is not a PDF at all\n')
+    documents = [source, work / 'locked.pdf', pile / 'broken.pdf', source]
+    code, said = run('merge', *documents, '-o', pile / 'joined.pdf', expect=1)
+    check('locked.pdf: this PDF is password protected' in said and 'broken.pdf: this file' in said,
+          'merge names every document it could not open, not only the first')
+    check(not (pile / 'joined.pdf').exists(), 'and writes nothing either')
+
+    code, said = run('info', *documents, expect=1)
+    check(code == 1 and said.count('3 pages') == 2, 'info goes on to the documents after it')
+
+    if sys.platform != 'win32':
+        # Ctrl-C at the password is about the whole run. It is not one file
+        # failing, which would only have the next locked file ask again.
+        shutil.copy(work / 'locked.pdf', pile / 'also-locked.pdf')
+        code, said = interrupted('unlock', work / 'locked.pdf', pile / 'also-locked.pdf',
+                                 '-o', pile / 'open')
+        check(code == 130 and said.count('Password: ') == 1,
+              f'Ctrl-C at the password ends the run ({code}, asked {said.count("Password: ")}x)')
+        check(list((pile / 'open').iterdir()) == [], 'with nothing written')
 
     print()
     print('== a file that is not what it says ==')

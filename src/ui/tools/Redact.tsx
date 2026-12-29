@@ -1,24 +1,10 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { findText, redactPdf, type RedactionBox } from '../../core/pdf-redact.ts'
-import { closeDoc, loadDoc, renderThumbnail } from '../../core/pdf-to-images.ts'
-import { humanSize } from '../../core/units.ts'
-import { useBatch } from '../batch.tsx'
-import { FilePicker } from '../Dropzone.tsx'
-import { Spacer, Workspace } from '../Workspace.tsx'
-import {
-  Button,
-  DownloadIcon,
-  Field,
-  MarkerIcon,
-  PlusIcon,
-  Select,
-  TextInput,
-  cx,
-} from '../kit.tsx'
+import { Actions, BatchWorkspace, pdfOf, useBatch, useForgetOnChange } from '../batch.tsx'
+import { Button, Field, Notice, Select, TextInput, cx } from '../kit.tsx'
 import { useT } from '../i18n.ts'
-import { message, newId, stem, toBlob } from '../files.ts'
-
-const ACCEPT = '.pdf'
+import { useJob } from '../job.ts'
+import { usePages, type Page } from '../pages.ts'
 
 /** Long edge of each preview. Big enough to draw an accurate box on. */
 const PREVIEW_PX = 1100
@@ -31,13 +17,6 @@ const RESOLUTIONS = ['150', '300']
 
 /** Below this a drag is a click that missed, not a rectangle. */
 const MINIMUM_DRAG = 0.004
-
-interface Preview {
-  id: string
-  /** 1-based, matching what the page is called everywhere a person sees it. */
-  number: number
-  url: string
-}
 
 /**
  * Redact PDF: black out what should not be there, and remove it rather than
@@ -52,209 +31,135 @@ interface Preview {
 export function Redact() {
   const t = useT()
   const batch = useBatch()
-  const [previews, setPreviews] = useState<Preview[]>([])
+  const previews = usePages(batch.only, batch.setError, PREVIEW_PX)
+  const searching = useJob(batch.setError)
   const [boxes, setBoxes] = useState<RedactionBox[]>([])
   const [query, setQuery] = useState('')
   const [found, setFound] = useState<number | null>(null)
   const [dpi, setDpi] = useState('150')
+  useForgetOnChange(batch, [boxes, dpi])
 
-  function forgetPreviews() {
-    for (const page of previews) URL.revokeObjectURL(page.url)
-    setPreviews([])
+  const busy = previews.busy ?? searching.busy ?? batch.busy
+
+  function clear() {
+    batch.clear()
+    searching.stop()
     setBoxes([])
     setFound(null)
   }
 
-  function clear() {
-    batch.clear()
-    forgetPreviews()
-  }
-
-  async function open(files: File[]) {
+  function open(files: File[]) {
     // One document at a time, and the one before it goes. A rectangle is drawn
     // on a particular page of a particular file, so a second document has
     // nothing to inherit: leaving the first loaded meant the previews showed
     // one file while the search read another and the run redacted both.
-    batch.clear()
-    forgetPreviews()
-    const added = await batch.add(files.slice(0, 1))
-    if (!added[0]) return
-    batch.setBusy(t.redact.reading)
-    try {
-      const doc = await loadDoc(added[0].bytes)
-      try {
-        const rendered: Preview[] = []
-        for (let number = 1; number <= doc.numPages; number++) {
-          batch.setBusy(t.progress(number, doc.numPages))
-          rendered.push({
-            id: newId(),
-            number,
-            url: await renderThumbnail(doc, number, PREVIEW_PX),
-          })
-        }
-        // Revoked inside the setter rather than beforehand, so a second file
-        // dropped while the first is still rendering cannot leave a list of
-        // object URLs behind that nothing will ever release.
-        setPreviews((previous) => {
-          for (const page of previous) URL.revokeObjectURL(page.url)
-          return rendered
-        })
-      } finally {
-        await closeDoc(doc)
-      }
-    } catch (failure) {
-      batch.setError(message(failure))
-    } finally {
-      batch.setBusy(null)
-    }
+    clear()
+    batch.open(files)
   }
 
   async function search() {
-    const item = batch.items[0]
-    if (!item || query.trim() === '') return
-    batch.setBusy(t.redact.searching)
-    try {
+    const item = batch.only
+    // Asked again here, because Enter gets past a button that is disabled.
+    if (!item || busy !== null || query.trim() === '') return
+    await searching.start(t.redact.searching, async () => {
       const matches = await findText(item.bytes, query)
-      setBoxes((previous) => [...previous, ...matches])
-      setFound(matches.length)
-    } catch (failure) {
-      batch.setError(message(failure))
-    } finally {
-      batch.setBusy(null)
-    }
+      return () => {
+        // Nothing found is nothing changed, and a finished file stays.
+        if (matches.length > 0) setBoxes((previous) => [...previous, ...matches])
+        setFound(matches.length)
+      }
+    })
   }
 
   async function run() {
-    await batch.run(async (item) => {
+    await batch.run(async (item, say) => {
       const bytes = await redactPdf(item.bytes, {
         boxes,
         dpi: Number(dpi),
-        onPage: (done, total) => batch.setBusy(t.progress(done, total)),
+        onPage: (done, total) => say(t.progress(done, total)),
       })
-      return {
-        result: {
-          blob: toBlob(bytes, 'application/pdf'),
-          name: `${stem(item.name)}-redacted.pdf`,
-          size: bytes.length,
-        },
-        note: `${t.batch.done} · ${humanSize(bytes.length)}`,
-      }
+      return { result: pdfOf(item, 'redacted', bytes) }
     }, t.redact.working)
   }
 
-  const loaded = batch.items.length > 0
-
   return (
-    <Workspace
-      title={t.tools.redact.label}
-      accept={ACCEPT}
-      onFiles={(files) => void open(files)}
-      error={batch.error}
-      busy={batch.busy}
-      empty={
-        loaded
-          ? undefined
-          : { icon: <MarkerIcon />, title: t.redact.emptyTitle, hint: t.redact.emptyHint }
+    <BatchWorkspace
+      tool="redact"
+      batch={batch}
+      onFiles={open}
+      add={t.openAnother}
+      count={t.redact.count(boxes.length)}
+      controls={
+        boxes.length > 0 && (
+          <Button variant="ghost" onClick={() => setBoxes([])}>
+            {t.redact.clearBoxes}
+          </Button>
+        )
       }
-      toolbar={
-        loaded ? (
-          <>
-            <FilePicker accept={ACCEPT} onFiles={(files) => void open(files)}>
-              <Button>
-                <PlusIcon />
-                {t.redact.replace}
-              </Button>
-            </FilePicker>
-            <span className="text-muted text-body hidden truncate sm:inline">
-              {t.redact.count(boxes.length)}
-            </span>
-            <Spacer />
-            {boxes.length > 0 && (
-              <Button variant="ghost" onClick={() => setBoxes([])}>
-                {t.redact.clearBoxes}
-              </Button>
-            )}
-            <Button variant="ghost" onClick={clear}>
-              {t.clear}
-            </Button>
-          </>
-        ) : undefined
-      }
+      onClear={clear}
+      busy={busy}
       footer={
-        loaded ? (
-          <>
-            <Field label={t.redact.find}>
-              <TextInput
-                aria-label={t.redact.findLabel}
-                value={query}
-                placeholder={t.redact.findPlaceholder}
-                onChange={(event) => {
-                  setQuery(event.target.value)
-                  setFound(null)
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') void search()
-                }}
-                className="w-[160px]"
-              />
-            </Field>
-            <Button
-              onClick={() => void search()}
-              disabled={batch.busy !== null || query.trim() === ''}
-            >
-              {t.redact.addMatches}
-            </Button>
-            {found !== null && (
-              <span className="text-muted text-footnote" role="status">
-                {t.redact.matches(found)}
-              </span>
-            )}
-            <Field label={t.redact.detail}>
-              <Select
-                aria-label={t.redact.detailLabel}
-                value={dpi}
-                onChange={(event) => setDpi(event.target.value)}
-              >
-                {RESOLUTIONS.map((value) => (
-                  <option key={value} value={value}>
-                    {value} dpi
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Spacer />
-            {batch.results.length > 0 && (
-              <Button onClick={() => void batch.download()}>
-                <DownloadIcon />
-                {t.batch.download(batch.results.length)}
-              </Button>
-            )}
-            <Button variant="primary" onClick={() => void run()} disabled={batch.busy !== null}>
-              {batch.busy ?? t.redact.run}
-            </Button>
-          </>
-        ) : undefined
+        <>
+          <Field label={t.redact.find}>
+            <TextInput
+              aria-label={t.redact.findLabel}
+              value={query}
+              placeholder={t.redact.findPlaceholder}
+              onChange={(next) => {
+                setQuery(next)
+                setFound(null)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void search()
+              }}
+              className="w-[160px]"
+            />
+          </Field>
+          <Button onClick={() => void search()} disabled={busy !== null || query.trim() === ''}>
+            {t.redact.addMatches}
+          </Button>
+          {found !== null && (
+            <span className="text-muted text-footnote" role="status">
+              {t.redact.matches(found)}
+            </span>
+          )}
+          <Field label={t.redact.detail}>
+            <Select
+              aria-label={t.redact.detailLabel}
+              value={dpi}
+              onChange={setDpi}
+              options={RESOLUTIONS.map((value) => ({ value, label: `${value} dpi` }))}
+            />
+          </Field>
+          <Actions batch={batch} busy={busy} label={t.redact.run} onRun={run} />
+        </>
       }
     >
-      {loaded && (
-        <div className="mx-auto flex max-w-[820px] flex-col gap-6 p-5 sm:p-8">
-          <p className="bg-fill text-body rounded-card px-3 py-2 leading-relaxed">
-            {t.redact.notice}
-          </p>
-          {previews.map((page) => (
-            <PageSheet
-              key={page.id}
-              page={page}
-              boxes={boxes.filter((box) => box.page === page.number)}
-              onAdd={(box) => setBoxes((previous) => [...previous, box])}
-              onRemove={(box) => setBoxes((previous) => previous.filter((one) => one !== box))}
-            />
-          ))}
-        </div>
-      )}
-    </Workspace>
+      <div className="mx-auto flex max-w-[820px] flex-col gap-6 p-5 sm:p-8">
+        <Notice>{t.redact.notice}</Notice>
+        {previews.pages.map((page) => (
+          <PageSheet
+            key={page.id}
+            page={page}
+            boxes={boxes.filter((box) => box.page === page.number)}
+            onAdd={(box) => setBoxes((previous) => [...previous, box])}
+            onRemove={(box) => setBoxes((previous) => previous.filter((one) => one !== box))}
+          />
+        ))}
+      </div>
+    </BatchWorkspace>
   )
 }
+
+type Area = Omit<RedactionBox, 'page'>
+
+/** Where on the page that is, however large the page is drawn. */
+const over = ({ x, y, width, height }: Area): CSSProperties => ({
+  left: `${x * 100}%`,
+  top: `${y * 100}%`,
+  width: `${width * 100}%`,
+  height: `${height * 100}%`,
+})
 
 /**
  * One page, with whatever is being blacked out on it.
@@ -269,7 +174,7 @@ function PageSheet({
   onAdd,
   onRemove,
 }: {
-  page: Preview
+  page: Page
   boxes: RedactionBox[]
   onAdd: (box: RedactionBox) => void
   onRemove: (box: RedactionBox) => void
@@ -300,27 +205,20 @@ function PageSheet({
     setDrag({ fromX: start.x, fromY: start.y, toX: start.x, toY: start.y })
   }
 
-  function finish() {
-    if (drag === null) return
-    const x = Math.min(drag.fromX, drag.toX)
-    const y = Math.min(drag.fromY, drag.toY)
-    const width = Math.abs(drag.toX - drag.fromX)
-    const height = Math.abs(drag.toY - drag.fromY)
-    setDrag(null)
-    // A drag this small is a click that missed a box, not a rectangle.
-    if (width < MINIMUM_DRAG || height < MINIMUM_DRAG) return
-    onAdd({ page: page.number, x, y, width, height })
+  const drawn: Area | null = drag && {
+    x: Math.min(drag.fromX, drag.toX),
+    y: Math.min(drag.fromY, drag.toY),
+    width: Math.abs(drag.toX - drag.fromX),
+    height: Math.abs(drag.toY - drag.fromY),
   }
 
-  const drawing =
-    drag === null
-      ? null
-      : {
-          left: `${Math.min(drag.fromX, drag.toX) * 100}%`,
-          top: `${Math.min(drag.fromY, drag.toY) * 100}%`,
-          width: `${Math.abs(drag.toX - drag.fromX) * 100}%`,
-          height: `${Math.abs(drag.toY - drag.fromY) * 100}%`,
-        }
+  function finish() {
+    if (drawn === null) return
+    setDrag(null)
+    // A drag this small is a click that missed a box, not a rectangle.
+    if (drawn.width < MINIMUM_DRAG || drawn.height < MINIMUM_DRAG) return
+    onAdd({ page: page.number, ...drawn })
+  }
 
   return (
     <figure className="flex flex-col gap-2">
@@ -338,7 +236,7 @@ function PageSheet({
       >
         <img
           src={page.url}
-          alt={t.export.pageLabel(page.number)}
+          alt={page.caption}
           draggable={false}
           className="block w-full rounded-card"
         />
@@ -355,18 +253,13 @@ function PageSheet({
               'absolute cursor-pointer bg-black',
               'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2',
             )}
-            style={{
-              left: `${box.x * 100}%`,
-              top: `${box.y * 100}%`,
-              width: `${box.width * 100}%`,
-              height: `${box.height * 100}%`,
-            }}
+            style={over(box)}
           />
         ))}
-        {drawing && <div className="absolute bg-black/70" style={drawing} />}
+        {drawn && <div className="absolute bg-black/70" style={over(drawn)} />}
       </div>
       <figcaption className="text-muted text-footnote flex items-center gap-3">
-        <span>{t.export.pageLabel(page.number)}</span>
+        <span>{page.caption}</span>
         <button
           type="button"
           className="py-1 underline underline-offset-2"

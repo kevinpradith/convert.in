@@ -91,7 +91,7 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         /*
-          pdf-lib is shared by seven of the ten tools, so it lands in whatever
+          pdf-lib is shared by nine of the ten tools, so it lands in whatever
           chunk they have in common, and that chunk is also the one the image
           converter needs for its own shell. Left alone, opening the converter
           downloads a PDF writer it will never call. Named here, it becomes a

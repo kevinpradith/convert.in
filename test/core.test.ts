@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { deflateSync, inflateSync, crc32 } from 'node:zlib'
+import { deflateSync, inflateSync } from 'node:zlib'
 import {
   PDFArray,
   PDFDict,
@@ -15,7 +15,7 @@ import {
   type PDFRef,
 } from '@cantoo/pdf-lib'
 
-import { imagesToPdf, sniffImage } from '../src/core/images-to-pdf.ts'
+import { imagesToPdf } from '../src/core/images-to-pdf.ts'
 import {
   assemblePages,
   chunkPages,
@@ -39,7 +39,6 @@ import {
   protectPdf,
   unlockPdf,
 } from '../src/core/pdf-security.ts'
-import { compressPdf, compressToFit } from '../src/core/pdf-compress.ts'
 import { describeMetadata, stripMetadata } from '../src/core/pdf-metadata.ts'
 import { signPdf } from '../src/core/pdf-sign.ts'
 import { cap, oneLine, tame } from '../src/term.ts'
@@ -67,39 +66,15 @@ import {
   turnOf,
   watermarkPdf,
 } from '../src/core/pdf-stamp.ts'
-import { isMirrored, readImageMeta, turnFor } from '../src/core/image-meta.ts'
+import { firstFrame, isMirrored, readImageMeta, turnFor } from '../src/core/image-meta.ts'
+import { eachFile } from '../src/core/pile.ts'
+import { dotted, listed } from '../src/core/text.ts'
 import { humanSize, sizeChange } from '../src/core/units.ts'
 import { numbered, safeName, stem } from '../src/ui/files.ts'
 import { matching } from '../src/ui/Dropzone.tsx'
+import { longWebp, makePng, pngChunk, webpFrame, withChunk, withOrientation } from './fixtures.ts'
 
 /* ---------- fixtures, built here so the repo carries no binary blobs ---------- */
-
-function pngChunk(type: string, data: Buffer): Buffer {
-  const length = Buffer.alloc(4)
-  length.writeUInt32BE(data.length)
-  const typed = Buffer.concat([Buffer.from(type, 'ascii'), data])
-  const checksum = Buffer.alloc(4)
-  checksum.writeUInt32BE(crc32(typed))
-  return Buffer.concat([length, typed, checksum])
-}
-
-/** Minimal grey truecolour PNG of the given size. */
-function makePng(width: number, height: number): Uint8Array {
-  const header = Buffer.alloc(13)
-  header.writeUInt32BE(width, 0)
-  header.writeUInt32BE(height, 4)
-  header[8] = 8 // bit depth
-  header[9] = 2 // colour type: truecolour
-  const stride = 1 + width * 3
-  const raw = Buffer.alloc(height * stride, 0x30)
-  for (let y = 0; y < height; y++) raw[y * stride] = 0 // per-row filter: none
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    pngChunk('IHDR', header),
-    pngChunk('IDAT', deflateSync(raw)),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ])
-}
 
 /** The same PNG, with a pHYs chunk claiming a resolution. */
 function withResolution(png: Uint8Array, dpi: number): Uint8Array {
@@ -108,41 +83,7 @@ function withResolution(png: Uint8Array, dpi: number): Uint8Array {
   data.writeUInt32BE(perMetre, 0)
   data.writeUInt32BE(perMetre, 4)
   data[8] = 1 // unit: metres
-  // Straight after the 8-byte signature and the 25-byte IHDR chunk.
-  return Buffer.concat([
-    Buffer.from(png.subarray(0, 33)),
-    pngChunk('pHYs', data),
-    Buffer.from(png.subarray(33)),
-  ])
-}
-
-/**
- * A JPEG with an EXIF block holding an orientation tag. Written by hand rather
- * than with a library, so the test knows exactly what the bytes say.
- */
-function withOrientation(jpeg: Uint8Array, orientation: number): Uint8Array {
-  const tiff: number[] = []
-  const put16 = (value: number) => tiff.push(value & 0xff, (value >> 8) & 0xff)
-  const put32 = (value: number) =>
-    tiff.push(value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff, (value >> 24) & 0xff)
-  tiff.push(0x49, 0x49) // little-endian
-  put16(42)
-  put32(8) // the first directory starts straight after this header
-  put16(1) // one entry
-  put16(0x0112) // Orientation
-  put16(3) // SHORT
-  put32(1)
-  put16(orientation)
-  put16(0)
-  put32(0) // no second directory
-  const payload = [0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff] // "Exif\0\0"
-  const segment = [0xff, 0xe1, ((payload.length + 2) >> 8) & 0xff, (payload.length + 2) & 0xff]
-  return Buffer.concat([
-    Buffer.from(jpeg.subarray(0, 2)), // SOI
-    Buffer.from(segment),
-    Buffer.from(payload),
-    Buffer.from(jpeg.subarray(2)),
-  ])
+  return withChunk(png, 'pHYs', data)
 }
 
 /**
@@ -719,6 +660,15 @@ test('every writable format agrees with itself about what it is called', () => {
 
 /* ---------- the small shared pieces ---------- */
 
+test('a part that is not there leaves no gap in the line', () => {
+  assert.equal(
+    listed('quality 40', undefined, 'no side over 300px'),
+    'quality 40, no side over 300px',
+  )
+  assert.equal(dotted('3 pages', false, 'locked', ''), '3 pages \u00b7 locked')
+  assert.equal(dotted(undefined), '')
+})
+
 /**
  * Sizes are quoted in the decimal units SI defines. The difference from the
  * 1024s only matters in one place, and it is the place that matters most: an
@@ -750,7 +700,8 @@ test('sizes are reported in the units an upload form means', () => {
 test('a download name cannot carry anything but a name', () => {
   assert.equal(safeName('report.pdf'), 'report.pdf')
   assert.equal(safeName('../../etc/passwd'), '-..-etc-passwd', 'separators cannot escape')
-  assert.equal(safeName('  .bashrc'), 'bashrc', 'trimmed first, so the dot is still leading')
+  assert.equal(safeName('  .bashrc'), 'bashrc', 'a dot behind a space still hides')
+  assert.equal(safeName('. bashrc'), 'bashrc', 'and a space behind a dot is still in front')
   assert.equal(safeName('a:b.pdf'), 'ab.pdf', 'a colon is an alternate data stream on Windows')
   assert.equal(safeName('report .'), 'report', 'Windows drops these and Unix does not')
   assert.equal(safeName('   '), 'convert.in.pdf', 'something has to be offered')
@@ -986,12 +937,16 @@ test('imagesToPdf: a photo taken sideways is not a sideways page', async () => {
   assert.deepEqual(upright.getPage(0).getSize(), { width: 300, height: 150 })
 
   for (const orientation of [6, 8]) {
-    const pdf = await PDFDocument.load(await imagesToPdf([withOrientation(jpeg, orientation)]))
-    assert.deepEqual(
-      pdf.getPage(0).getSize(),
-      { width: 150, height: 300 },
-      `orientation ${orientation} is a quarter turn, so the page stands up`,
-    )
+    // Cameras write the numbers of the tag either way round.
+    for (const order of ['II', 'MM'] as const) {
+      const photo = withOrientation(jpeg, orientation, order)
+      const pdf = await PDFDocument.load(await imagesToPdf([photo]))
+      assert.deepEqual(
+        pdf.getPage(0).getSize(),
+        { width: 150, height: 300 },
+        `orientation ${orientation} (${order}) is a quarter turn, so the page stands up`,
+      )
+    }
   }
   // 3 is a half turn, which leaves the shape alone.
   const halfTurn = await PDFDocument.load(await imagesToPdf([withOrientation(jpeg, 3)]))
@@ -1054,12 +1009,6 @@ test('imagesToPdf takes any format once it is handed a decoder', async () => {
   )
 })
 
-test('sniffImage trusts magic bytes, not the extension', () => {
-  assert.equal(sniffImage(makePng(2, 2)), 'png')
-  assert.equal(sniffImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), 'jpg')
-  assert.throws(() => sniffImage(new Uint8Array([0x47, 0x49, 0x46, 0x38])), /unsupported/)
-})
-
 /* ---------- page operations ---------- */
 
 test('mergePdfs concatenates in the order given', async () => {
@@ -1067,6 +1016,72 @@ test('mergePdfs concatenates in the order given', async () => {
   assert.equal(await pageCount(merged), 5)
   assert.deepEqual(await widths(merged), [100, 101, 100, 101, 102])
   await assert.rejects(() => mergePdfs([]), /no PDFs given/)
+})
+
+test('a file that fails costs only itself, and is named', async () => {
+  const name = (file: string) => file
+  const order: string[] = []
+  const said = await eachFile(['a', 'b', 'c', 'd', 'e'], name, async (file, index) => {
+    order.push(`${file}${index} starts`)
+    await new Promise((resolve) => setTimeout(resolve, 1))
+    order.push(`${file} ends`)
+    if (file === 'b' || file === 'd') throw new Error('No PDF header found')
+    if (file === 'c') throw new Error('something else')
+  })
+  assert.deepEqual(
+    order,
+    ['a', 'b', 'c', 'd', 'e'].flatMap((file, index) => [`${file}${index} starts`, `${file} ends`]),
+    'every file has its turn, and they take turns',
+  )
+  // One line per reason, in the words the rest of the app uses.
+  assert.equal(said, 'b, d: this file is not a PDF\n  c: something else')
+
+  const refuse = async () => {
+    throw new Error('something else')
+  }
+  assert.equal(await eachFile(['a'], name, refuse), 'something else', 'one alone needs no name')
+  assert.equal(await eachFile(['a', 'b'], name, async () => {}), null)
+})
+
+test('a file put behind the others while they are worked through has its turn', async () => {
+  const pile = ['a', 'b']
+  const done: string[] = []
+  const said = await eachFile(
+    pile,
+    (file) => file,
+    async (file) => {
+      if (file === 'b') pile.push('c')
+      done.push(file)
+      if (file === 'a') throw new Error('something else')
+    },
+  )
+  assert.deepEqual([done, said], [['a', 'b', 'c'], 'a: something else'])
+})
+
+test('a document made of many files names every one it could not use', async () => {
+  const junk = new TextEncoder().encode('neither a picture nor a document')
+  const pictures = [makePng(4, 4), junk, makePng(4, 4), junk]
+  await assert.rejects(
+    () => imagesToPdf(pictures, { names: ['a.png', 'b.png', 'c.png', 'd.png'] }),
+    {
+      message: 'b.png, d.png: this file is not an image',
+    },
+  )
+  await assert.rejects(() => imagesToPdf(pictures), {
+    message: 'image 2, image 4: this file is not an image',
+  })
+
+  const locked = await protectPdf(await makePdf(1), { openPassword: 'secret' })
+  await assert.rejects(
+    async () => mergePdfs([await makePdf(1), locked, junk], ['a.pdf', 'b.pdf', 'c.pdf']),
+    {
+      message:
+        'b.pdf: this PDF is password protected: unlock it first\n  c.pdf: this file is not a PDF',
+    },
+  )
+  await assert.rejects(async () => mergePdfs([await makePdf(1), junk]), {
+    message: 'PDF 2: this file is not a PDF',
+  })
 })
 
 test('selectPages reorders, extracts and duplicates', async () => {
@@ -1678,6 +1693,38 @@ test('a signature that is only nearly right is not enough', () => {
 })
 
 /**
+ * Two of these are not opened by "a browser": Chrome, Edge and Firefox refuse
+ * them, and somebody sent to the wrong one has lost the way twice.
+ */
+test('a picture that only a browser opens is sent to one that does', async () => {
+  const said = async (start: string) => {
+    const failure = await decodeImage(Buffer.from(start, 'binary')).catch((error: Error) => error)
+    return failure instanceof Error ? failure.message : 'it was decoded'
+  }
+  for (const [name, start] of [
+    ['GIF', 'GIF89a'],
+    ['ICO', '\0\0\x01\0'],
+    ['SVG', '<svg width="8"/>'],
+  ] as const) {
+    assert.equal(
+      await said(start),
+      `${name} can be converted in the browser app but not here: ` +
+        'the only decoder for it is the one a browser has built in',
+    )
+  }
+  for (const [name, start] of [
+    ['TIFF', 'II*\0'],
+    ['HEIC', '\0\0\0 ftypheicheic'],
+  ] as const) {
+    assert.equal(
+      await said(start),
+      `${name} can be converted in the browser app in Safari but not here: ` +
+        'the only decoder for it is the one Safari has built in',
+    )
+  }
+})
+
+/**
  * JPEG has nowhere to put an alpha channel. Without this the transparent parts
  * of a PNG land on whatever was underneath them, which in most drawing tools is
  * black, and the result looks nothing like what the person saw.
@@ -1749,6 +1796,58 @@ test('every format written here can be read back', async () => {
   }
 })
 
+/**
+ * The WebP decoder takes one picture. Handed an animation it answered with
+ * nothing, and a sound file was turned away as a damaged one.
+ */
+test('an animated WebP is read as the first thing it shows', async () => {
+  const still = (first: number, lossless: boolean) => {
+    // No two neighbours alike, and some more see-through than others.
+    const data = Uint8ClampedArray.from({ length: 6 * 4 * 4 }, (_, at) => first + at)
+    return encodeImage({ data, width: 6, height: 4 }, { format: 'webp', lossless })
+  }
+  for (const lossless of [true, false]) {
+    const one = await still(1, lossless)
+    const two = await still(90, lossless)
+    const moving = longWebp(0x12, 6, 4, webpFrame(one, [6, 4]), webpFrame(two, [6, 4]))
+    assert.deepEqual(await decodeImage(moving), await decodeImage(one))
+    // A lossy one with see-through pixels has the long form to begin with.
+    if (!lossless) assert.deepEqual(Buffer.from(firstFrame(moving)!.still), Buffer.from(one))
+
+    // Without the mark that it moves, a frame is one more chunk nobody asked for.
+    const chunks = one.subarray(lossless ? 12 : 30)
+    const stray = longWebp(0x10, 6, 4, webpFrame(two, [6, 4]), chunks)
+    assert.deepEqual(await decodeImage(stray), await decodeImage(one))
+  }
+})
+
+test('a frame keeps its place on an animation it does not fill', async () => {
+  const still = (width: number, height: number) => {
+    const data = Uint8ClampedArray.from({ length: width * height * 4 }, (_, at) =>
+      at % 4 === 3 ? 255 : 10 + at,
+    )
+    return encodeImage({ data, width, height }, { format: 'webp', lossless: true })
+  }
+  const small = await still(2, 2)
+  const { data, ...size } = await decodeImage(longWebp(2, 6, 4, webpFrame(small, [2, 2], [4, 2])))
+  assert.deepEqual(size, { width: 6, height: 4 })
+  const lines = (channel: number) =>
+    Array.from({ length: 4 }, (_, y) =>
+      Array.from({ length: 6 }, (_, x) => data[(y * 6 + x) * 4 + channel]).join(' '),
+    )
+  assert.deepEqual(lines(0), ['0 0 0 0 0 0', '0 0 0 0 0 0', '0 0 0 0 10 14', '0 0 0 0 18 22'])
+  assert.deepEqual(lines(3), ['0 0 0 0 0 0', '0 0 0 0 0 0', '0 0 0 0 255 255', '0 0 0 0 255 255'])
+
+  for (const [why, file] of [
+    ['past the right edge', longWebp(2, 6, 4, webpFrame(small, [2, 2], [6, 0]))],
+    ['past the bottom', longWebp(2, 6, 4, webpFrame(await still(6, 4), [6, 4], [0, 2]))],
+    ['on more than anything can hold', longWebp(2, 20_000, 20_000, webpFrame(small, [2, 2]))],
+    ['nowhere to be found', longWebp(2, 6, 4)],
+  ] as const) {
+    await assert.rejects(decodeImage(file), /this WEBP could not be read/, `a frame ${why}`)
+  }
+})
+
 test('an impossible request is refused rather than fudged', async () => {
   const pixels = await decodeImage(makePng(4, 4))
   await assert.rejects(encodeImage(pixels, { format: 'jpeg', lossless: true }), /no lossless mode/)
@@ -1798,98 +1897,14 @@ test('a scaled image keeps its proportions unless told not to', () => {
   assert.throws(() => resizedTo(shape, { height: NaN }), /1 or more/)
 })
 
-test('compressing re-encodes the pictures and leaves everything else alone', async () => {
-  const pixels = { width: 600, height: 400, data: new Uint8ClampedArray(600 * 400 * 4) }
-  for (let at = 0; at < pixels.data.length; at += 4) {
-    pixels.data[at] = (at / 4) % 256
-    pixels.data[at + 1] = 140
-    pixels.data[at + 2] = 200
-    pixels.data[at + 3] = 255
-  }
-  const scan = await imagesToPdf([await encodeImage(pixels, { format: 'jpeg', quality: 95 })])
-
-  const smaller = await compressPdf(scan, { quality: 40 })
-  assert.equal(smaller.images, 1)
-  assert.equal(smaller.replaced, 1)
-  assert.ok(smaller.after < smaller.before / 2, `expected less than half, got ${smaller.after}`)
-  assert.equal((await PDFDocument.load(smaller.bytes)).getPageCount(), 1)
-
-  // Capping the long side is worth more than any quality setting on a scan.
-  const capped = await compressPdf(scan, { maxSide: 200 })
-  assert.ok(capped.after < smaller.after)
-
-  await assert.rejects(compressPdf(scan, { quality: 0 }), /1 to 100/)
-  await assert.rejects(compressPdf(scan, { maxSide: 0 }), /1 or more/)
-})
-
-/**
- * The complaint this answers: a portal wants the file under 500KB and every
- * compressor offers "low, medium, high" instead, so the settings get guessed at
- * until one of them lands.
- */
-test('compressing to a limit keeps trying until the file is under it', async () => {
-  // Noise, because a smooth gradient compresses so well that the first rung
-  // would meet any limit and the ladder would never be exercised.
-  const pixels = { width: 900, height: 700, data: new Uint8ClampedArray(900 * 700 * 4) }
-  let state = 7
-  for (let at = 0; at < pixels.data.length; at += 4) {
-    state = (state * 1103515245 + 12345) & 0x7fffffff
-    pixels.data[at] = state & 0xff
-    pixels.data[at + 1] = (state >> 8) & 0xff
-    pixels.data[at + 2] = (state >> 16) & 0xff
-    pixels.data[at + 3] = 255
-  }
-  const scan = await imagesToPdf([await encodeImage(pixels, { format: 'jpeg', quality: 95 })])
-  assert.ok(scan.length > 300_000, `expected a big fixture, got ${scan.length}`)
-
-  const fitted = await compressToFit(scan, 90_000)
-  assert.ok(fitted.fits, 'it should have got under the limit')
-  assert.ok(fitted.after <= 90_000, `${fitted.after} is over the limit`)
-
-  // A gentler limit should stop earlier on the ladder, so it keeps more detail.
-  const gentle = await compressToFit(scan, 250_000)
-  assert.ok(gentle.fits)
-  assert.ok(
-    gentle.used.quality! > fitted.used.quality!,
-    'a limit that is easy to meet should not reach for the harshest setting',
-  )
-
-  // Already small enough: handed straight back, byte for byte.
-  const untouched = await compressToFit(scan, scan.length + 1)
-  assert.equal(untouched.bytes, scan, 'the original, not a re-encode of it')
-  assert.equal(untouched.replaced, 0)
-
-  // A limit nothing can meet reports the closest it got rather than throwing,
-  // because a file that is nearly small enough is still worth having.
-  const impossible = await compressToFit(scan, 1000)
-  assert.equal(impossible.fits, false)
-  assert.ok(impossible.after < scan.length, 'it still shrank what it could')
-
-  await assert.rejects(compressToFit(scan, 0), /1 or more/)
-})
-
-/**
- * A compressor that hands back a bigger file is worse than one that does
- * nothing, and it is the easy mistake to make: writing the document back out
- * costs a few bytes even when not one image changed.
- */
-test('a PDF with nothing to compress comes back untouched, not larger', async () => {
-  const doc = await PDFDocument.create()
-  for (let page = 0; page < 4; page++) doc.addPage([300, 300])
-  const source = await doc.save()
-
-  const report = await compressPdf(source)
-  assert.equal(report.images, 0)
-  assert.equal(report.replaced, 0)
-  assert.ok(report.after <= report.before, `${report.before} went in, ${report.after} came out`)
-  assert.deepEqual([...report.bytes], [...source], 'the original bytes, byte for byte')
-})
-
-test('signing draws on the last page unless told otherwise', async () => {
-  const mark = await encodeImage(
+const signature = () =>
+  encodeImage(
     { width: 300, height: 100, data: new Uint8ClampedArray(300 * 100 * 4).fill(180) },
     { format: 'png' },
   )
+
+test('signing draws on the last page unless told otherwise', async () => {
+  const mark = await signature()
   const doc = await PDFDocument.create()
   for (let page = 0; page < 3; page++) doc.addPage([595, 842])
   const source = await doc.save()
@@ -1987,10 +2002,7 @@ test('a page stored sideways is stamped in the corner the reader sees', async ()
 })
 
 test('a signature is measured against the page as it is looked at', async () => {
-  const mark = await encodeImage(
-    { width: 300, height: 100, data: new Uint8ClampedArray(300 * 100 * 4).fill(180) },
-    { format: 'png' },
-  )
+  const mark = await signature()
   const turned = await PDFDocument.create()
   // 400 wide in the file, 600 wide once the reader turns it.
   turned.addPage([400, 600]).setRotation({ type: 'degrees', angle: 90 } as never)

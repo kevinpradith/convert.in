@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import { dotted } from '../core/text.ts'
 import type { Lang } from './prefs.ts'
 
 /**
@@ -30,10 +31,17 @@ const en = {
   /** Shown while a long render works through a document, so a ten-second wait
    *  on a five-hundred-page file reads as progress rather than a hang. */
   progress: (done: number, total: number) => `${done} of ${total}…`,
-  brokeTitle: 'This tool stopped working',
-  brokeHint:
-    'Something went wrong while drawing this tool. Your other tools still hold their files. Try again, and if it keeps happening the file is probably one this cannot read.',
-  brokeRetry: 'Try again',
+  /** The same wait before the first page is there to be counted. */
+  reading: 'Reading pages…',
+  broke: {
+    title: 'This tool stopped working',
+    hint: 'Something went wrong while drawing this tool. Your other tools still hold their files. Try again, and if it keeps happening the file is probably one this cannot read.',
+  },
+  lost: {
+    title: 'This tool could not be loaded',
+    hint: 'A part of the page did not arrive. Check the connection and try again. If that does not help, reload the page. That lets go of the files you have open.',
+  },
+  tryAgain: 'Try again',
   licences: 'Licences',
   language: 'Language',
   chooseFiles: 'Choose files',
@@ -46,6 +54,17 @@ const en = {
   selectAll: 'Select all',
   deselectAll: 'Deselect all',
   remove: 'Remove',
+  page: (n: number) => `Page ${n}`,
+  pages: (n: number) => `${n} page${n === 1 ? '' : 's'}`,
+  selected: (n: number) => `${n} selected`,
+  openAnother: 'Open another',
+  savePdf: 'Save PDF',
+  building: 'Building…',
+  working: 'Working…',
+  pictures: {
+    add: 'Add images',
+    count: (n: number) => `${n} image${n === 1 ? '' : 's'}`,
+  },
   /** Shared by every tool that takes a pile of files rather than one. */
   batch: {
     add: 'Add PDFs',
@@ -61,7 +80,7 @@ const en = {
     convert: { label: 'Convert images', hint: 'PNG, JPEG, WebP, AVIF, JPEG XL' },
     compress: { label: 'Compress PDF', hint: 'Re-encode the pictures inside' },
     sign: { label: 'Sign PDF', hint: 'Draw a signature onto a page' },
-    images: { label: 'Images to PDF', hint: 'Any image, one per page' },
+    images: { label: 'Images to PDF', hint: 'One image on each page' },
     organize: { label: 'Organize PDF', hint: 'Merge, reorder, rotate, split' },
     export: { label: 'PDF to images', hint: 'Rasterise pages out' },
     protect: { label: 'Protect PDF', hint: 'Password, Acrobat-grade' },
@@ -72,9 +91,7 @@ const en = {
   convert: {
     emptyTitle: 'Drop images here',
     emptyHint:
-      'PNG, JPEG, WebP, AVIF, JPEG XL, GIF, BMP, TIFF, ICO, HEIC and SVG go in. PNG, JPEG, WebP, AVIF and JPEG XL come out. Nothing is uploaded, and every scrap of metadata, EXIF and GPS included, is left behind.',
-    add: 'Add images',
-    count: (n: number) => `${n} image${n === 1 ? '' : 's'}`,
+      'PNG, JPEG, WebP, AVIF, JPEG XL, GIF, BMP, ICO and SVG go in, and in Safari HEIC and TIFF too. PNG, JPEG, WebP, AVIF and JPEG XL come out. Nothing is uploaded, and every scrap of metadata, EXIF and GPS included, is left behind.',
     format: 'To',
     quality: 'Quality',
     lossless: 'Lossless',
@@ -83,7 +100,6 @@ const en = {
     change: (percent: number) =>
       percent === 0 ? 'the same size' : percent > 0 ? `${percent}% smaller` : `${-percent}% larger`,
     run: (n: number, format: string) => `Convert ${n} to ${format}`,
-    download: (n: number) => (n === 1 ? 'Download' : `Download ${n}`),
     resize: 'Size',
     width: 'Width',
     height: 'Height',
@@ -105,7 +121,6 @@ const en = {
     alreadyUnder: (limit: string) => `Already under ${limit}, so it was left alone.`,
     run: 'Compress',
     working: 'Re-encoding…',
-    save: 'Save PDF',
     nothingToDo: 'No images in this PDF, so there was nothing to re-encode.',
     noneSmaller: (n: number) =>
       `Its ${n} image${n === 1 ? '' : 's'} ${n === 1 ? 'was' : 'were'} already smaller than this would make ${n === 1 ? 'it' : 'them'}.`,
@@ -119,8 +134,6 @@ const en = {
       'Drag a rectangle over anything that should not be there, or search for a word and black out every occurrence of it. What is covered is then removed rather than hidden: the pages are rebuilt from pixels, so there is no text left underneath to select, copy or recover.',
     notice:
       'Every page is rebuilt as an image, so the text stops being selectable and searchable for the recipient too. That is what makes the removal real, and it cannot be undone. The metadata goes with it.',
-    replace: 'Open another',
-    reading: 'Reading the pages\u2026',
     searching: 'Searching\u2026',
     working: 'Redacting\u2026',
     run: 'Redact',
@@ -149,12 +162,10 @@ const en = {
     xmp: (size: string) => `${size} of XML saying the same things again`,
     alreadyClean: 'This PDF already says nothing about itself.',
     removed: (fields: number, xmp: number) =>
-      [
-        fields > 0 ? `${fields} field${fields === 1 ? '' : 's'} removed` : '',
-        xmp > 0 ? 'XMP removed' : '',
-      ]
-        .filter(Boolean)
-        .join(' \u00b7 '),
+      dotted(
+        fields > 0 && `${fields} field${fields === 1 ? '' : 's'} removed`,
+        xmp > 0 && 'XMP removed',
+      ),
     hint: 'The pages are untouched. This removes what the file says about itself, not what it says.',
   },
   sign: {
@@ -178,10 +189,7 @@ const en = {
   images: {
     emptyTitle: 'Drop images here',
     emptyHint:
-      'One image per page, in whatever format it arrives. JPEGs are embedded untouched, so nothing is re-compressed on the way in; anything else becomes a lossless PNG first.',
-    add: 'Add images',
-    count: (n: number) => `${n} image${n === 1 ? '' : 's'}`,
-    selected: (n: number) => `${n} selected`,
+      'One image per page, in any format that Convert images takes. JPEGs are embedded untouched, so nothing is re-compressed on the way in; anything else becomes a lossless PNG first.',
     page: 'Page',
     turn: 'Turn',
     margin: 'Margin',
@@ -195,17 +203,12 @@ const en = {
     auto: 'Auto',
     portrait: 'Portrait',
     landscape: 'Landscape',
-    save: 'Save PDF',
-    building: 'Building…',
   },
   organize: {
     emptyTitle: 'Drop PDFs here',
     emptyHint:
       'Every page becomes a tile. Drag to reorder, click to select, then save the result as one file or as one file per page.',
-    add: 'Add PDFs',
-    pages: (n: number) => `${n} page${n === 1 ? '' : 's'}`,
     files: (n: number) => `${n} files`,
-    selected: (n: number) => `${n} selected`,
     rotateLeft: 'Rotate left',
     rotateRight: 'Rotate right',
     deleteSelected: 'Delete selected',
@@ -217,9 +220,6 @@ const en = {
     paper: 'Sheet',
     paperLabel: 'Put every page on this sheet',
     paperAsIs: 'Sizes as they are',
-    save: 'Save PDF',
-    reading: 'Reading pages…',
-    building: 'Building…',
     splitting: 'Splitting…',
   },
   protect: {
@@ -255,7 +255,6 @@ const en = {
       'Anyone you give the open password to can take these restrictions off, with this tool or any other. They record an intention; they do not enforce one.',
     lock: 'Lock PDF',
     unlock: 'Remove password',
-    working: 'Working…',
     cipher: 'AES-256 · Acrobat X and later',
   },
   stamp: {
@@ -276,20 +275,14 @@ const en = {
     format: 'Format',
     allPages: 'Stamping every page. Select tiles to narrow it down.',
     somePages: (n: number) => `Stamping ${n} page${n === 1 ? '' : 's'}.`,
-    save: 'Save PDF',
-    working: 'Working…',
   },
   export: {
     emptyTitle: 'Drop a PDF here',
     emptyHint: 'Pages are rasterised in this browser. Pick the ones you want, or take the lot.',
-    open: 'Open another',
-    pages: (n: number) => `${n} page${n === 1 ? '' : 's'}`,
-    pageLabel: (n: number) => `Page ${n}`,
     format: 'Format',
     size: 'Size',
     save: (n: number) => `Save ${n} image${n === 1 ? '' : 's'}`,
     rendering: 'Rendering…',
-    reading: 'Reading pages…',
   },
 }
 
@@ -309,10 +302,16 @@ const id: Strings = {
     tools: 'Alat',
   },
   progress: (done: number, total: number) => `${done} dari ${total}…`,
-  brokeTitle: 'Alat ini berhenti bekerja',
-  brokeHint:
-    'Ada yang salah saat menggambar alat ini. Alat lain masih memegang berkasnya masing-masing. Coba lagi, dan jika terus berulang kemungkinan berkasnya memang tidak terbaca di sini.',
-  brokeRetry: 'Coba lagi',
+  reading: 'Membaca halaman…',
+  broke: {
+    title: 'Alat ini berhenti bekerja',
+    hint: 'Ada yang salah saat menggambar alat ini. Alat lain masih memegang berkasnya masing-masing. Coba lagi, dan jika terus berulang kemungkinan berkasnya memang tidak terbaca di sini.',
+  },
+  lost: {
+    title: 'Alat ini tidak bisa dimuat',
+    hint: 'Ada bagian halaman yang tidak sampai. Periksa koneksi, lalu coba lagi. Kalau tetap gagal, muat ulang halamannya. Berkas yang sedang terbuka akan dilepas.',
+  },
+  tryAgain: 'Coba lagi',
   licences: 'Lisensi',
   language: 'Bahasa',
   chooseFiles: 'Pilih berkas',
@@ -325,6 +324,17 @@ const id: Strings = {
   selectAll: 'Pilih semua',
   deselectAll: 'Batal pilih',
   remove: 'Hapus',
+  page: (n: number) => `Halaman ${n}`,
+  pages: (n: number) => `${n} halaman`,
+  selected: (n: number) => `${n} dipilih`,
+  openAnother: 'Buka yang lain',
+  savePdf: 'Simpan PDF',
+  building: 'Menyusun…',
+  working: 'Memproses…',
+  pictures: {
+    add: 'Tambah gambar',
+    count: (n: number) => `${n} gambar`,
+  },
   batch: {
     add: 'Tambah PDF',
     count: (n: number) => `${n} PDF`,
@@ -339,7 +349,7 @@ const id: Strings = {
     convert: { label: 'Konversi gambar', hint: 'PNG, JPEG, WebP, AVIF, JPEG XL' },
     compress: { label: 'Kompres PDF', hint: 'Encode ulang gambar di dalamnya' },
     sign: { label: 'Tanda tangan PDF', hint: 'Bubuhkan tanda tangan ke halaman' },
-    images: { label: 'Gambar ke PDF', hint: 'Gambar apa saja, per halaman' },
+    images: { label: 'Gambar ke PDF', hint: 'Satu gambar per halaman' },
     organize: { label: 'Tata PDF', hint: 'Gabung, susun, putar, pisah' },
     export: { label: 'PDF ke gambar', hint: 'Halaman jadi gambar' },
     protect: { label: 'Kunci PDF', hint: 'Password, setara Acrobat' },
@@ -350,9 +360,7 @@ const id: Strings = {
   convert: {
     emptyTitle: 'Taruh gambar di sini',
     emptyHint:
-      'Yang masuk: PNG, JPEG, WebP, AVIF, JPEG XL, GIF, BMP, TIFF, ICO, HEIC dan SVG. Yang keluar: PNG, JPEG, WebP, AVIF dan JPEG XL. Tidak ada yang diunggah, dan semua metadata, termasuk EXIF dan lokasi GPS, ditinggal.',
-    add: 'Tambah gambar',
-    count: (n: number) => `${n} gambar`,
+      'Yang masuk: PNG, JPEG, WebP, AVIF, JPEG XL, GIF, BMP, ICO dan SVG, di Safari juga HEIC dan TIFF. Yang keluar: PNG, JPEG, WebP, AVIF dan JPEG XL. Tidak ada yang diunggah, dan semua metadata, termasuk EXIF dan lokasi GPS, ditinggal.',
     format: 'Ke',
     quality: 'Kualitas',
     lossless: 'Tanpa kehilangan',
@@ -365,7 +373,6 @@ const id: Strings = {
           ? `${percent}% lebih kecil`
           : `${-percent}% lebih besar`,
     run: (n: number, format: string) => `Konversi ${n} ke ${format}`,
-    download: (n: number) => (n === 1 ? 'Unduh' : `Unduh ${n}`),
     resize: 'Ukuran',
     width: 'Lebar',
     height: 'Tinggi',
@@ -387,7 +394,6 @@ const id: Strings = {
     alreadyUnder: (limit: string) => `Sudah di bawah ${limit}, jadi dibiarkan apa adanya.`,
     run: 'Kompres',
     working: 'Meng-encode ulang…',
-    save: 'Simpan PDF',
     nothingToDo: 'Tidak ada gambar di PDF ini, jadi tidak ada yang bisa di-encode ulang.',
     noneSmaller: (n: number) =>
       `${n} gambar di dalamnya sudah lebih kecil daripada hasil pengaturan ini.`,
@@ -401,8 +407,6 @@ const id: Strings = {
       'Seret kotak di atas apa pun yang tidak seharusnya ada, atau cari sebuah kata lalu hitamkan semua kemunculannya. Yang tertutup lalu dihapus, bukan disembunyikan: halamannya disusun ulang dari piksel, jadi tidak ada teks tersisa di baliknya untuk diseleksi, disalin, atau dipulihkan.',
     notice:
       'Semua halaman disusun ulang jadi gambar, jadi teksnya berhenti bisa diseleksi dan dicari, termasuk oleh penerimanya. Justru itu yang membuat penghapusannya nyata, dan itu tidak bisa dibatalkan. Metadatanya ikut dibuang.',
-    replace: 'Buka yang lain',
-    reading: 'Membaca halaman\u2026',
     searching: 'Mencari\u2026',
     working: 'Menyensor\u2026',
     run: 'Sensor',
@@ -431,9 +435,7 @@ const id: Strings = {
     xmp: (size: string) => `${size} XML yang menyebutkan hal yang sama lagi`,
     alreadyClean: 'PDF ini memang sudah tidak menyebut apa pun tentang dirinya.',
     removed: (fields: number, xmp: number) =>
-      [fields > 0 ? `${fields} field dibuang` : '', xmp > 0 ? 'XMP dibuang' : '']
-        .filter(Boolean)
-        .join(' \u00b7 '),
+      dotted(fields > 0 && `${fields} field dibuang`, xmp > 0 && 'XMP dibuang'),
     hint: 'Halamannya tidak disentuh. Yang dibuang adalah apa yang dikatakan berkasnya tentang dirinya sendiri, bukan isinya.',
   },
   sign: {
@@ -457,10 +459,7 @@ const id: Strings = {
   images: {
     emptyTitle: 'Taruh gambar di sini',
     emptyHint:
-      'Satu gambar per halaman, format apa pun. JPEG ditanam apa adanya, jadi tidak ada yang dikompres ulang; format lain jadi PNG lossless dulu.',
-    add: 'Tambah gambar',
-    count: (n: number) => `${n} gambar`,
-    selected: (n: number) => `${n} dipilih`,
+      'Satu gambar per halaman, format apa pun yang diterima Konversi gambar. JPEG ditanam apa adanya, jadi tidak ada yang dikompres ulang; format lain jadi PNG lossless dulu.',
     page: 'Halaman',
     turn: 'Arah',
     margin: 'Margin',
@@ -474,17 +473,12 @@ const id: Strings = {
     auto: 'Otomatis',
     portrait: 'Tegak',
     landscape: 'Mendatar',
-    save: 'Simpan PDF',
-    building: 'Menyusun…',
   },
   organize: {
     emptyTitle: 'Taruh PDF di sini',
     emptyHint:
       'Tiap halaman jadi satu kotak. Seret untuk menyusun ulang, klik untuk memilih, lalu simpan jadi satu berkas atau satu berkas per halaman.',
-    add: 'Tambah PDF',
-    pages: (n: number) => `${n} halaman`,
     files: (n: number) => `${n} berkas`,
-    selected: (n: number) => `${n} dipilih`,
     rotateLeft: 'Putar kiri',
     rotateRight: 'Putar kanan',
     deleteSelected: 'Hapus yang dipilih',
@@ -496,9 +490,6 @@ const id: Strings = {
     paper: 'Kertas',
     paperLabel: 'Taruh semua halaman di kertas ini',
     paperAsIs: 'Ukuran apa adanya',
-    save: 'Simpan PDF',
-    reading: 'Membaca halaman…',
-    building: 'Menyusun…',
     splitting: 'Memisah…',
   },
   protect: {
@@ -534,7 +525,6 @@ const id: Strings = {
       'Siapa pun yang Anda beri password buka bisa mencabut batasan ini, lewat alat ini atau alat lain mana pun. Batasan ini mencatat niat, bukan memaksakannya.',
     lock: 'Kunci PDF',
     unlock: 'Lepas password',
-    working: 'Memproses…',
     cipher: 'AES-256 · Acrobat X and later',
   },
   stamp: {
@@ -555,21 +545,15 @@ const id: Strings = {
     format: 'Format',
     allPages: 'Mengecap semua halaman. Pilih kotaknya jika hanya sebagian.',
     somePages: (n: number) => `Mengecap ${n} halaman.`,
-    save: 'Simpan PDF',
-    working: 'Memproses…',
   },
   export: {
     emptyTitle: 'Taruh satu PDF di sini',
     emptyHint:
       'Halaman digambar ulang di peramban ini. Pilih yang Anda perlukan, atau ambil semuanya.',
-    open: 'Buka yang lain',
-    pages: (n: number) => `${n} halaman`,
-    pageLabel: (n: number) => `Halaman ${n}`,
     format: 'Format',
     size: 'Ukuran',
     save: (n: number) => `Simpan ${n} gambar`,
     rendering: 'Menggambar…',
-    reading: 'Membaca halaman…',
   },
 }
 

@@ -42,7 +42,7 @@ const root = '<div id="root"></div>'
 if (!html.includes(root)) throw new Error('dist/index.html has no empty #root to prerender into')
 
 /*
-  And now that the first screen is markup, the bundle can wait for it. 75 KiB
+  And now that the first screen is markup, the bundle can wait for it. 84 kB
   asked for at the same priority as the font and the photograph the hero is
   actually made of means all three land late together on a phone connection;
   asked for after them it costs a third of a second off both paints, and costs

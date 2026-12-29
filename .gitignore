@@ -63,3 +63,6 @@ probe*.py
 
 # Built by "npm run build:cli", and by prepack on the way to npm.
 dist-cli/
+
+# Left by Python next to what the suites in test/ share.
+__pycache__/
