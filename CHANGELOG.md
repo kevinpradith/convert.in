@@ -9,6 +9,11 @@ still change between minor versions.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-30
+
+One bad file no longer stops the others, a picture keeps its colours and its
+direction, and what a tool hands over is what was on the screen.
+
 ### Added
 
 - **The name in the footer is a link.** The copyright notice said who made this
@@ -119,6 +124,9 @@ still change between minor versions.
   the message about a failed picture standing, and `compress` said "wide at most"
   about a limit that holds for the longer side, which in most scans is the
   height.
+- **A title in the middle, and an icon in the tab.** The title of a tool without
+  controls stuck to the top of its bar, and the icon was a smear at the size a
+  browser tab draws it.
 
 ### Security
 
@@ -126,12 +134,12 @@ still change between minor versions.
   the GitHub release and the one on npm are the same file, a published release
   can no longer be changed, and npm shows a version only after it has been
   approved by hand with a second factor.
-- **Vite 8.4.1.** 8.2.2 let the dev server serve files outside `server.fs.allow`
+- **Vite 8.4.4.** 8.2.2 let the dev server serve files outside `server.fs.allow`
   and carried `launch-editor` command-injection advisories. Only the development
   server was affected; nothing in `dist/` changes behaviour.
-- **Test tooling.** pypdf moves to 6.21.4, clearing a run of parser
+- **Test tooling.** pypdf moves to 7.4.2, clearing a run of parser
   denial-of-service advisories in the library the encryption audit and the
-  browser suite use to read output back, and Playwright to 1.63.0.
+  browser suite use to read output back, and Playwright to 1.66.1.
 - The refreshed lockfile clears the transitive `source-map-js` advisory, and
   every bundled runtime dependency is on its latest minor, with
   `THIRD-PARTY-NOTICES.txt` regenerated to match.
@@ -696,7 +704,8 @@ line, and one `src/core` shared by both so a change lands in both at once.
 - `convert photo.png webp --to avif` is refused instead of quietly picking one of
   the two answers.
 
-[Unreleased]: https://github.com/kevinpradith/convert.in/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/kevinpradith/convert.in/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/kevinpradith/convert.in/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kevinpradith/convert.in/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kevinpradith/convert.in/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/kevinpradith/convert.in/compare/v0.2.0...v0.2.1
